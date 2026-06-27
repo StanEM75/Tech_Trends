@@ -1,8 +1,6 @@
 # RAG Project - Tech & AI Knowledge
 
-![Project Image](https://justenergy.com/wp-content/uploads/2023/08/energy-production-and-consumption-on-the-environment.jpeg)
-
-Access the application here:
+![Project Image](https://www.technewsworld.com/wp-content/uploads/sites/3/2025/02/humanoid-robot-programming-code.jpg)
 
 ## 🚀 Introduction
 
@@ -23,19 +21,19 @@ The application includes a Streamlit interface for interactive exploration and i
 
 ## 🔑 Project Organization
 
-# data/ folder 
+### data/ folder 
 Contains all the data used by the RAG application in different formats, including PDF, TXT and JSON files.
 The folder is organized by technology themes and includes content from multiple sources such as APIs, parsed websites and documents I read.
 
-# src/scrape_sources.py
+### src/scrape_sources.py
 Automates the collection of data from external links and stores the extracted content in the data/ folder.
 
-# src/ingest.py
+### src/ingest.py
 Loads documents from the data/ folder, splits them into chunks, generates embeddings and stores them in the local ChromaDB vector database.
 
-# src/test_retrieval.py
+### src/test_retrieval.py
 Tests whether the vector database has been correctly populated and whether relevant documents can be retrieved from a user query.
 
-# src/ask.py
+### src/ask.py
 Runs the Streamlit application, allowing users to ask questions and receive answers based on the documents uploaded in the /data folder.
 
