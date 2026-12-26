@@ -3,10 +3,13 @@ import logging
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from chromadb.errors import ChromaError
 from docx import Document as WordDocument
+from httpx import HTTPError
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from ollama import RequestError, ResponseError
 
 from tech_trends.ingestion.progress import Progress
 from tech_trends.storage import settings
@@ -50,7 +53,7 @@ def build_tech_trends_vector_db() -> dict[str, int | str]:
     """Write new chunks before removing obsolete ones in this dedicated collection."""
     documents = list(load_documents(settings.DATA_ROOT))
     if not documents:
-        raise ValueError(f"No documents found in {settings.DATA_ROOT}")
+        raise ValueError("No documents found in the configured data directory")
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=800, chunk_overlap=150, separators=["\n\n", "\n", ".", " ", ""]
     )
@@ -83,14 +86,24 @@ def build_tech_trends_vector_db() -> dict[str, int | str]:
         ids = new[start : start + 64]
         try:
             db.add_documents([chunks[key] for key in ids], ids=ids)
-        except (OSError, ValueError, RuntimeError) as error:
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            ChromaError,
+            HTTPError,
+            ResponseError,
+            RequestError,
+        ) as error:
             logger.error(
                 "Embedding batch failed: completed=%d remaining=%d error=%s",
                 start,
                 len(new) - start,
                 type(error).__name__,
             )
-            raise
+            raise RuntimeError(
+                "Embedding batch failed. Check Ollama and ChromaDB before resuming."
+            ) from None
         progress.report(start + len(ids))
     stale = sorted(existing - chunks.keys())
     for start in range(0, len(stale), 500):

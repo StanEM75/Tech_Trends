@@ -8,6 +8,7 @@ langchain-chroma
 chromadb==1.5.8
 pypdf
 python-docx
-
 langchain-core
 urllib3
+httpx
+ollama>=0.6.1

@@ -28,10 +28,17 @@ def generate_answer(query: str, context: str, source_count: int) -> str:
     started = monotonic()
     response = Client(host=OLLAMA_URL).chat(
         model=LLM_MODEL,
-        options={"num_predict": 300},
+        options={"num_predict": 300, "temperature": 0},
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"Passages:\n{context}\n\nQuestion:\n{query}"},
+            {
+                "role": "user",
+                "content": f"Passages:\n{context}\n\nQuestion:\n{query}\n\n"
+                "Write the final answer in English only. Translate the facts into English "
+                "even when both passages and question are in French. Cite each fact with [1], [2], etc. "
+                "Example style: The first prototype appeared in 2020 [1]. "
+                "Use only facts and references from the actual passages.\nEnglish answer:",
+            },
         ],
     )
     logger.info(

@@ -11,6 +11,14 @@ from tech_trends.retrieval.retriever import retrieve_context
 from tech_trends.storage.chroma import connect
 
 logger = logging.getLogger(__name__)
+SERVICE_ERRORS = (
+    OSError,
+    ValueError,
+    ChromaError,
+    HTTPError,
+    RequestError,
+    ResponseError,
+)
 
 
 @st.cache_resource
@@ -26,14 +34,7 @@ st.caption(
 
 try:
     db = load_vector_db()
-except (
-    OSError,
-    ValueError,
-    ChromaError,
-    HTTPError,
-    RequestError,
-    ResponseError,
-) as error:
+except SERVICE_ERRORS as error:
     logger.error("ChromaDB connection failed (%s)", type(error).__name__)
     st.error(
         "Could not connect to ChromaDB. Check that the Astro services are running."
@@ -49,14 +50,7 @@ if st.button("Answer") and query.strip():
     with st.spinner("Searching the document collection..."):
         try:
             context, docs = retrieve_context(db, query, k=k)
-        except (
-            OSError,
-            ValueError,
-            ChromaError,
-            HTTPError,
-            RequestError,
-            ResponseError,
-        ) as error:
+        except SERVICE_ERRORS as error:
             logger.error("Retrieval failed (%s)", type(error).__name__)
             st.error("Search failed. Check ChromaDB and the Ollama embedding model.")
             st.stop()
@@ -68,20 +62,13 @@ if st.button("Answer") and query.strip():
     with st.spinner("Generating an answer..."):
         try:
             answer = generate_answer(query, context, len(docs))
-        except (
-            OSError,
-            ValueError,
-            ChromaError,
-            HTTPError,
-            RequestError,
-            ResponseError,
-        ) as error:
+        except SERVICE_ERRORS as error:
             logger.error("Answer generation failed (%s)", type(error).__name__)
             st.error("Could not generate an answer. Check Ollama and the chat model.")
             st.stop()
 
     st.subheader("Answer")
-    st.write(answer)
+    st.text(answer)
     st.subheader("Retrieved sources")
     for i, doc in enumerate(docs, start=1):
         with st.expander(f"[{i}] — {doc.metadata.get('source', 'unknown')}"):

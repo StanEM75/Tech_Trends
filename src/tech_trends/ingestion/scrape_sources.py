@@ -36,7 +36,6 @@ class Source(SourceBase, total=False):
 
 class CollectionStats(TypedDict):
     source: str
-    output_dir: str
     links_found: int
     saved: int
     existing: int
@@ -130,6 +129,15 @@ SOURCES.extend(
 logger = logging.getLogger(__name__)
 
 
+def log_retries(response: requests.Response, **_kwargs: object) -> None:
+    """Log retry counts without recording request URLs or headers."""
+    history = getattr(getattr(response.raw, "retries", None), "history", ())
+    if history:
+        logger.info(
+            "HTTP retries=%d final_status=%d", len(history), response.status_code
+        )
+
+
 def create_session() -> requests.Session:
     retry = Retry(
         total=3,
@@ -140,6 +148,7 @@ def create_session() -> requests.Session:
     )
     adapter = HTTPAdapter(max_retries=retry)
     session = requests.Session()
+    session.hooks["response"].append(log_retries)
     session.mount("https://", adapter)
     session.mount("http://", adapter)
     session.headers.update(
@@ -279,7 +288,6 @@ def process_source(source: Source, session: requests.Session) -> CollectionStats
     result: CollectionStats = {
         "source": source["name"],
         "links_found": 0,
-        "output_dir": str(output_dir),
         "saved": 0,
         "existing": 0,
         "insufficient": 0,
@@ -287,8 +295,12 @@ def process_source(source: Source, session: requests.Session) -> CollectionStats
     }
     try:
         urls = collect_links(source, session)
-    except (requests.RequestException, ET.ParseError, ValueError):
-        logger.exception("Unable to collect links for %s", source["name"])
+    except (requests.RequestException, ET.ParseError, ValueError) as error:
+        logger.error(
+            "Link collection failed: source=%s error=%s",
+            source["name"],
+            type(error).__name__,
+        )
         result["failed"] = 1
         return result
 
@@ -306,8 +318,13 @@ def process_source(source: Source, session: requests.Session) -> CollectionStats
                     result[save_document(link, text, output_dir)] += 1
             else:
                 result[save_article(url, output_dir, session)] += 1
-        except (requests.RequestException, ValueError):
-            logger.exception("Unable to process %s", url)
+        except (requests.RequestException, ValueError) as error:
+            logger.error(
+                "Processing failed: source=%s item=%d error=%s",
+                source["name"],
+                index,
+                type(error).__name__,
+            )
             result["failed"] += 1
 
         if index % 10 == 0 or index == len(urls):

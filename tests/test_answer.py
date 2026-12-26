@@ -28,3 +28,18 @@ class AnswerTests(unittest.TestCase):
                 answer = generate_answer("What happened?", "[1] A report.", 1)
             self.assertNotIn("[9]", answer)
             self.assertIn("could not verify", answer)
+
+    def test_conflicting_passages(self) -> None:
+        with patch("tech_trends.llm.answer.Client") as client:
+            chat = client.return_value.chat
+            chat.return_value = {
+                "message": {"content": "The estimates disagree: 12 [1] versus 18 [2]."}
+            }
+            answer = generate_answer("Combien ?", "[1] Douze.\n[2] Dix-huit.", 2)
+            self.assertIn("disagree", chat.call_args.kwargs["messages"][0]["content"])
+            self.assertIn("[2]", answer)
+
+    def test_no_passages_skip_inference(self) -> None:
+        with patch("tech_trends.llm.answer.Client") as client:
+            self.assertIn("enough evidence", generate_answer("Why?", "", 0))
+            client.assert_not_called()
