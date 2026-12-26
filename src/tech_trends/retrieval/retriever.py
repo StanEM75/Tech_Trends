@@ -8,8 +8,8 @@ def retrieve_context(db: Chroma, query: str, k: int = 3) -> tuple[str, list[Docu
 
     context = "\n\n".join(
         [
-            f"[Source: {doc.metadata.get('source', 'unknown')}]\n{doc.page_content}"
-            for doc in docs
+            f"[{i}] Source: {doc.metadata.get('source', 'unknown')}\n{doc.page_content}"
+            for i, doc in enumerate(docs, start=1)
         ]
     )
 

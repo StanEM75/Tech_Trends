@@ -1,4 +1,5 @@
 import hashlib
+import logging
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -7,8 +8,11 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from tech_trends.ingestion.progress import Progress
 from tech_trends.storage import settings
 from tech_trends.storage.chroma import connect
+
+logger = logging.getLogger(__name__)
 
 
 def load_documents(root: Path) -> Iterator[Document]:
@@ -67,12 +71,36 @@ def build_tech_trends_vector_db() -> dict[str, int | str]:
     db = connect()
     existing = set(db.get(include=[])["ids"])
     new = sorted(chunks.keys() - existing)
+    logger.info(
+        "Index plan: documents=%d chunks=%d reused=%d pending=%d",
+        len(documents),
+        len(chunks),
+        len(chunks) - len(new),
+        len(new),
+    )
+    progress = Progress("Embedding chunks", len(new))
     for start in range(0, len(new), 64):
         ids = new[start : start + 64]
-        db.add_documents([chunks[key] for key in ids], ids=ids)
+        try:
+            db.add_documents([chunks[key] for key in ids], ids=ids)
+        except (OSError, ValueError, RuntimeError) as error:
+            logger.error(
+                "Embedding batch failed: completed=%d remaining=%d error=%s",
+                start,
+                len(new) - start,
+                type(error).__name__,
+            )
+            raise
+        progress.report(start + len(ids))
     stale = sorted(existing - chunks.keys())
     for start in range(0, len(stale), 500):
         db.delete(ids=stale[start : start + 500])
+    logger.info(
+        "Index complete: added=%d removed=%d total=%d",
+        len(new),
+        len(stale),
+        len(chunks),
+    )
     return {
         "documents_loaded": len(documents),
         "chunks_created": len(new),
@@ -84,4 +112,5 @@ def build_tech_trends_vector_db() -> dict[str, int | str]:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     print(build_tech_trends_vector_db())

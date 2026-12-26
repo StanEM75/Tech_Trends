@@ -67,7 +67,7 @@ if st.button("Answer") and query.strip():
 
     with st.spinner("Generating an answer..."):
         try:
-            answer = generate_answer(query, context)
+            answer = generate_answer(query, context, len(docs))
         except (
             OSError,
             ValueError,
@@ -84,5 +84,5 @@ if st.button("Answer") and query.strip():
     st.write(answer)
     st.subheader("Retrieved sources")
     for i, doc in enumerate(docs, start=1):
-        with st.expander(f"Source {i} — {doc.metadata.get('source', 'unknown')}"):
+        with st.expander(f"[{i}] — {doc.metadata.get('source', 'unknown')}"):
             st.text(doc.page_content)

@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from tech_trends.ingestion.progress import Progress
 from tech_trends.storage.settings import DATA_ROOT
 
 
@@ -292,7 +293,8 @@ def process_source(source: Source, session: requests.Session) -> CollectionStats
         return result
 
     result["links_found"] = len(urls)
-    for url in urls:
+    progress = Progress(f"Processing links for {source['name']}", len(urls))
+    for index, url in enumerate(urls, start=1):
         try:
             if source.get("source_type") == "rss":
                 response = session.get(url, timeout=(10, 45))
@@ -308,6 +310,8 @@ def process_source(source: Source, session: requests.Session) -> CollectionStats
             logger.exception("Unable to process %s", url)
             result["failed"] += 1
 
+        if index % 10 == 0 or index == len(urls):
+            progress.report(index)
     logger.info("Source completed: %s", result)
     return result
 
