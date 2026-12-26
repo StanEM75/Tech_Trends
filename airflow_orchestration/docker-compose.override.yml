@@ -1,0 +1,20 @@
+services:
+  scheduler:
+    volumes:
+      - ../src:/opt/tech-trends/src:ro
+      - ../data:/opt/tech-trends/data
+    environment:
+      PYTHONPATH: /opt/tech-trends/src:/usr/local/airflow
+      TECH_TRENDS_OUTPUT_ROOT: /opt/tech-trends/data
+      TECH_TRENDS_CHROMA_HOST: chroma
+      TECH_TRENDS_CHROMA_PORT: "8000"
+      TECH_TRENDS_OLLAMA_URL: http://host.docker.internal:11434
+    depends_on:
+      - chroma
+  chroma:
+    image: chromadb/chroma:1.5.8
+    networks: [airflow]
+    ports:
+      - "127.0.0.1:8010:8000"
+    volumes:
+      - ../chroma_db:/data
