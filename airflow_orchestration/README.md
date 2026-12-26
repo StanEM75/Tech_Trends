@@ -1,45 +1,41 @@
-Overview
-========
+# Tech Trends local pipeline
 
-Welcome to Astronomer! This project was generated after you ran 'astro dev init' using the Astronomer CLI. This readme describes the contents of the project, as well as how to run Apache Airflow on your local machine.
+The Astro scheduler runs the two tasks in `rag_pipeline` daily with the local executor.
+The scheduler mounts the repository's `src` read-only and writes to the same `data`
+directory as local commands. Task imports are deferred until execution.
 
-Project Contents
-================
+## Start on macOS
 
-Your Astro project contains the following files and folders:
+Start Docker Desktop and Ollama. From the repository root, run the following commands.
 
-- dags: This folder contains the Python files for your Airflow DAGs. By default, this directory includes one example DAG:
-    - `example_astronauts`: This DAG shows a simple ETL pipeline example that queries the list of astronauts currently in space from the Open Notify API and prints a statement for each astronaut. The DAG uses the TaskFlow API to define tasks in Python, and dynamic task mapping to dynamically print a statement for each astronaut. For more on how this DAG works, see our [Getting started tutorial](https://www.astronomer.io/docs/learn/get-started-with-airflow).
-- Dockerfile: This file contains a versioned Astro Runtime Docker image that provides a differentiated Airflow experience. If you want to execute other commands or overrides at runtime, specify them here.
-- include: This folder contains any additional files that you want to include as part of your project. It is empty by default.
-- packages.txt: Install OS-level packages needed for your project by adding them to this file. It is empty by default.
-- requirements.txt: Install Python packages needed for your project by adding them to this file. It is empty by default.
-- plugins: Add custom or community plugins for your project to this file. It is empty by default.
-- airflow_settings.yaml: Use this local-only file to specify Airflow Connections, Variables, and Pools instead of entering them in the Airflow UI as you develop DAGs in this project.
+```bash
+uv sync --locked
+ollama pull nomic-embed-text
+ollama pull llama3.2
+(cd airflow_orchestration && astro dev start)
+PYTHONPATH=src uv run --locked python -m streamlit run app/streamlit_app.py
+```
 
-Deploy Your Project Locally
-===========================
+Open the Airflow UI, enable `rag_pipeline` and trigger the first run. For an initial
+index of existing files without scraping, run this from the repository root while
+the DAG is idle and Chroma is running.
 
-Start Airflow on your local machine by running 'astro dev start'.
+```bash
+PYTHONPATH=src uv run --locked python -m tech_trends.ingestion.ingest_and_chunk
+```
 
-This command will spin up five Docker containers on your machine, each for a different Airflow component:
+## Storage
 
-- Postgres: Airflow's Metadata Database
-- Scheduler: The Airflow component responsible for monitoring and triggering tasks
-- DAG Processor: The Airflow component responsible for parsing DAGs
-- API Server: The Airflow component responsible for serving the Airflow UI and API
-- Triggerer: The Airflow component responsible for triggering deferred tasks
+Only the Chroma server mounts `chroma_db` at /data. The scheduler uses chroma:8000
+and Streamlit uses 127.0.0.1:8010. Both use the dedicated `tech_trends` collection.
+Previous collections remain separate. Re-index once before querying.
+Do not start an embedded Chroma client on this directory or run concurrent indexers.
+Each successful refresh reconciles this collection against the entire data directory.
+An empty input aborts the refresh. Ollama must be reachable from the scheduler
+at host.docker.internal:11434.
 
-When all five containers are ready the command will open the browser to the Airflow UI at http://localhost:8080/. You should also be able to access your Postgres Database at 'localhost:5432/postgres' with username 'postgres' and password 'postgres'.
+## Tests
 
-Note: If you already have either of the above ports allocated, you can either [stop your existing Docker containers or change the port](https://www.astronomer.io/docs/astro/cli/troubleshoot-locally#ports-are-not-available-for-my-local-airflow-webserver).
-
-Deploy Your Project to Astronomer
-=================================
-
-If you have an Astronomer account, pushing code to a Deployment on Astronomer is simple. For deploying instructions, refer to Astronomer documentation: https://www.astronomer.io/docs/astro/deploy-code/
-
-Contact
-=======
-
-The Astronomer CLI is maintained with love by the Astronomer team. To report a bug or suggest a change, reach out to our support.
+```bash
+PYTHONPATH=src uv run --locked python -m unittest discover -s tests
+```
