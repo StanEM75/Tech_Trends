@@ -192,7 +192,11 @@ def extract_tldr_articles(html: bytes, issue: str):
             continue
         title = heading.get_text(" ", strip=True)
         summary = body.get_text(" ", strip=True)
-        if not title or not summary or re.search(r"\bsponsor(?:ed)?\b", title, re.IGNORECASE):
+        if (
+            not title
+            or not summary
+            or re.search(r"\bsponsor(?:ed)?\b", title, re.IGNORECASE)
+        ):
             continue
         parts = urlsplit(anchor["href"].replace("&amp;", "&"))
         if parts.scheme not in ("http", "https") or not parts.hostname:

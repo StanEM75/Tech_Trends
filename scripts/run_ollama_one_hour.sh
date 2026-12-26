@@ -21,7 +21,7 @@ trap cleanup EXIT INT TERM
 
 END_TIME=$((SECONDS + 3600))
 
-# Les attentes courtes permettent de traiter SIGTERM immédiatement.
+# Short waits let the signal handler respond promptly.
 while ((SECONDS < END_TIME)); do
     if ! kill -0 "$OLLAMA_PID" 2>/dev/null; then
         exit 1
