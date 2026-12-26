@@ -1,4 +1,5 @@
 import hashlib
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from docx import Document as WordDocument
@@ -10,11 +11,12 @@ from tech_trends.storage import settings
 from tech_trends.storage.chroma import connect
 
 
-def load_documents(root: Path):
+def load_documents(root: Path) -> Iterator[Document]:
     """Use paths relative to the corpus so host and container share stable IDs."""
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.name.startswith(("~$", ".")):
             continue
+        pages: Iterable[Document]
         suffix = path.suffix.lower()
         if suffix == ".pdf":
             pages = PyPDFLoader(str(path)).lazy_load()
@@ -40,7 +42,7 @@ def load_documents(root: Path):
                 yield page
 
 
-def build_tech_trends_vector_db() -> dict:
+def build_tech_trends_vector_db() -> dict[str, int | str]:
     """Write new chunks before removing obsolete ones in this dedicated collection."""
     documents = list(load_documents(settings.DATA_ROOT))
     if not documents:

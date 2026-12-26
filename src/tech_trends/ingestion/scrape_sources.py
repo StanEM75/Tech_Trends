@@ -4,7 +4,9 @@ import hashlib
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
@@ -15,7 +17,33 @@ from urllib3.util.retry import Retry
 
 from tech_trends.storage.settings import DATA_ROOT
 
-SOURCES = [
+
+class SourceBase(TypedDict):
+    name: str
+    output_subdir: str
+
+
+class Source(SourceBase, total=False):
+    """RSS sources provide a feed URL. HTML sources use URL patterns."""
+
+    source_type: str
+    feed_url: str
+    topic_url: str
+    base_url: str
+    url_patterns: list[str]
+
+
+class CollectionStats(TypedDict):
+    source: str
+    output_dir: str
+    links_found: int
+    saved: int
+    existing: int
+    insufficient: int
+    failed: int
+
+
+SOURCES: list[Source] = [
     {
         "name": "csis_ai",
         "topic_url": "https://www.csis.org/topics/artificial-intelligence",
@@ -135,7 +163,7 @@ def canonicalize_url(url: str) -> str:
     )
 
 
-def collect_html_links(source: dict, session: requests.Session) -> list[str]:
+def collect_html_links(source: Source, session: requests.Session) -> list[str]:
     response = session.get(source["topic_url"], timeout=(10, 30))
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
@@ -156,7 +184,7 @@ def build_article_path(url: str, output_dir: Path) -> Path:
     return output_dir / f"{slug[:100]}-{digest}.txt"
 
 
-def collect_rss_links(source: dict, session: requests.Session) -> list[str]:
+def collect_rss_links(source: Source, session: requests.Session) -> list[str]:
     response = session.get(source["feed_url"], timeout=(10, 30))
     response.raise_for_status()
     root = ET.fromstring(response.content)
@@ -172,7 +200,7 @@ def collect_rss_links(source: dict, session: requests.Session) -> list[str]:
     return sorted(links, reverse=True)
 
 
-def collect_links(source: dict, session: requests.Session) -> list[str]:
+def collect_links(source: Source, session: requests.Session) -> list[str]:
     kind = source.get("source_type", "html")
     if kind == "rss":
         return collect_rss_links(source, session)
@@ -181,7 +209,7 @@ def collect_links(source: dict, session: requests.Session) -> list[str]:
     raise ValueError(f"Unknown source type: {kind}")
 
 
-def extract_tldr_articles(html: bytes, issue: str):
+def extract_tldr_articles(html: bytes, issue: str) -> Iterator[tuple[str, str]]:
     """Yield the original link and TLDR summary, without fetching linked sites."""
     soup = BeautifulSoup(html, "html.parser")
     for article in soup.select("article"):
@@ -245,9 +273,9 @@ def save_article(url: str, output_dir: Path, session: requests.Session) -> str:
     return save_document(url, text, output_dir)
 
 
-def process_source(source: dict, session: requests.Session) -> dict:
+def process_source(source: Source, session: requests.Session) -> CollectionStats:
     output_dir = DATA_ROOT / source["output_subdir"]
-    result = {
+    result: CollectionStats = {
         "source": source["name"],
         "links_found": 0,
         "output_dir": str(output_dir),
@@ -284,7 +312,7 @@ def process_source(source: dict, session: requests.Session) -> dict:
     return result
 
 
-def get_data_from_sources() -> list[dict]:
+def get_data_from_sources() -> list[CollectionStats]:
     """Collect configured HTML sources and TLDR newsletters."""
     with create_session() as session:
         return [process_source(source, session) for source in SOURCES]

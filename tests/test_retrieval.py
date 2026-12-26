@@ -12,7 +12,7 @@ from tech_trends.retrieval.retriever import retrieve_context
 
 
 class TestRetrieval(unittest.TestCase):
-    def test_ingest_refresh_and_retrieve(self):
+    def test_ingest_refresh_and_retrieve(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "example.txt"
@@ -45,7 +45,7 @@ class TestRetrieval(unittest.TestCase):
                     ingestion.build_tech_trends_vector_db()
                 self.assertEqual(len(db.get()["ids"]), 1)
 
-    def test_tldr_short_summary(self):
+    def test_tldr_short_summary(self) -> None:
         self.assertEqual(sum(s.get("source_type") == "rss" for s in SOURCES), 5)
         html = b'<article><a href="https://example.org/a?utm_source=tldr"><h3>AI</h3></a><div class="newsletter-html">Short summary</div></article>'
         articles = list(extract_tldr_articles(html, "https://tldr.tech/ai/2026-12-25"))
