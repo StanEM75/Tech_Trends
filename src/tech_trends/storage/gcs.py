@@ -1,9 +1,10 @@
-"""Synchronize documents without deleting remote objects."""
+"""Synchronize documents and handle versioned embedding objects in GCS."""
 
 import hashlib
 import json
 import logging
 import mimetypes
+from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
@@ -150,3 +151,69 @@ def upload_directory(root: Path) -> dict[str, str | int]:
 
 def sync_data_to_gcs() -> dict[str, str | int]:
     return upload_directory(settings.DATA_ROOT)
+
+
+@dataclass(frozen=True)
+class EmbeddingObject:
+    """A verified payload and the generation to use for its next update."""
+
+    data: bytes
+    generation: int
+    sha256: str
+
+
+def _embedding_key(relative_name: str) -> str:
+    if any(part in {"", ".", ".."} for part in relative_name.split("/")) or any(
+        char in relative_name for char in "\\:\r\n\x00"
+    ):
+        raise ValueError("Expected a relative embedding object name")
+    return f"{settings.GCS_EMBEDDINGS_PREFIX}/{relative_name}"
+
+
+def write_embedding_object(
+    relative_name: str,
+    data: bytes,
+    *,
+    expected_generation: int,
+    content_type: str = "application/octet-stream",
+) -> EmbeddingObject:
+    """Use zero for creation or the last observed generation for replacement.
+
+    Propagate PreconditionFailed so stale writers must reconcile before retrying.
+    """
+    key = _embedding_key(relative_name)
+    if not data or type(expected_generation) is not int or expected_generation < 0:
+        raise ValueError("Expected nonempty data and a nonnegative generation")
+    digest = hashlib.sha256(data).hexdigest()
+    blob = get_bucket().blob(key)
+    blob.metadata = {"sha256": digest}
+    blob.upload_from_string(
+        data,
+        content_type=content_type,
+        if_generation_match=expected_generation,
+        checksum="crc32c",
+    )
+    if not blob.generation:
+        raise RuntimeError("Embedding upload returned no generation")
+    return EmbeddingObject(data, int(blob.generation), digest)
+
+
+def read_embedding_object(
+    relative_name: str, *, expected_sha256: str | None = None
+) -> EmbeddingObject:
+    """Pin reads to one generation and optionally compare with a manifest digest."""
+    key = _embedding_key(relative_name)
+    blob = get_bucket().blob(key)
+    blob.reload()
+    if not blob.generation:
+        raise RuntimeError("Embedding object has no generation")
+    generation = int(blob.generation)
+    digest = (blob.metadata or {}).get("sha256")
+    if not digest or (expected_sha256 is not None and digest != expected_sha256):
+        raise ValueError("Missing or unexpected embedding object checksum")
+    data = blob.download_as_bytes(
+        if_generation_match=generation, checksum="crc32c", raw_download=True
+    )
+    if not data or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Embedding object integrity check failed")
+    return EmbeddingObject(data, generation, digest)
