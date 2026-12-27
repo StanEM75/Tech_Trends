@@ -1,0 +1,118 @@
+name: Open pull request
+
+on:
+  push:
+    branches:
+      - 'feat/**'
+      - 'fix/**'
+      - 'docs/**'
+      - 'style/**'
+      - 'refactor/**'
+      - '**/feat/**'
+      - '**/fix/**'
+      - '**/docs/**'
+      - '**/style/**'
+      - '**/refactor/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: auto-pr-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  open-pr:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Create a pull request unless one is already open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python -I {0}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          def run(*args):
+              return subprocess.check_output(args, text=True).strip()
+
+          branch = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base = "main"
+          remote = f"refs/remotes/origin/{base}"
+          diff = f"{remote}...HEAD"
+          gh = ("gh", "pr")
+          existing = json.loads(run(
+              *gh, "list", "--repo", repo, "--state", "open", "--base", base,
+              "--head", branch, "--json", "url",
+          ))
+          if existing:
+              print("An open pull request already tracks this branch.")
+              raise SystemExit(0)
+
+          files = run("git", "diff", "--name-only", diff).splitlines()
+          if not files:
+              print("No changes to merge into main.")
+              raise SystemExit(0)
+
+          # Read the trusted template from main, never execute branch code.
+          guide = run("git", "show", f"{remote}:AGENTS.md")
+          section = guide.split("### Pull Request Descriptions", 1)[-1]
+          template = re.search(r"(?ms)^```markdown\n(.*?)^```", section)
+          if "### Pull Request Descriptions" not in guide or not template:
+              raise SystemExit("Missing pull request template in AGENTS.md on main.")
+
+          subjects = run("git", "log", "--no-merges", "--reverse", "--format=%s",
+                         f"{remote}..HEAD").splitlines()
+          subjects = list(dict.fromkeys(subjects)) or [run("git", "log", "-1", "--format=%s")]
+          title = subjects[0][:150]
+          changes = [re.sub(r"^[a-z]+(?:\([^)]+\))?!?:\s*", "", s) for s in subjects]
+          changes = [s[:1].upper() + s[1:501] for s in changes if s] or [title]
+          summary = changes[0] if len(changes) == 1 else f"{changes[0]} and related changes"
+          summary = summary.rstrip(".") + "."
+          if len(changes) == 1:
+              actions = {"A": "Add", "M": "Update", "D": "Remove", "T": "Change type of"}
+              changes = []
+              for record in run("git", "diff", "--no-renames", "--name-status", diff).splitlines():
+                  status, path = record.split("\t", 1)
+                  changes.append(f"{actions.get(status, 'Update')} `{path.replace('`', '')[:300]}`")
+          bullets = [f"- {s}" for s in changes[:30]]
+          if len(changes) > 30:
+              bullets.append(f"- See the full diff for {len(changes) - 30} more changes.")
+
+          check = subprocess.run(
+              ["git", "diff", "--check", diff], stdout=subprocess.DEVNULL,
+          )
+          result = "passed" if check.returncode == 0 else "failed"
+          validation = (
+              f"- `git diff --check` {result}.\n"
+              "- Unit tests and Ruff were not run by this PR creation workflow."
+          )
+          areas = sorted({path.split("/", 1)[0].replace("`", "") for path in files})
+          scope = ", ".join(f"`{area[:100]}`" for area in areas[:10])
+          if len(areas) > 10:
+              scope += f" and {len(areas) - 10} other paths"
+          noun = "file" if len(files) == 1 else "files"
+          impact = f"This PR affects {len(files)} {noun} in {scope}."
+          if all(path.endswith(".md") for path in files):
+              impact = "Only Markdown documentation changes. Runtime behavior is unchanged."
+
+          # Keep the heading names and order in AGENTS.md as the single source of truth.
+          values = iter([summary, "\n".join(bullets), validation, impact])
+          placeholder = r"(?m)^(?:- )?<[^>\n]+>$"
+          body_template = template.group(1).strip()
+          if len(re.findall(placeholder, body_template)) != 4:
+              raise SystemExit("Expected four placeholders in the AGENTS.md PR template.")
+          body = re.sub(placeholder, lambda _: next(values), body_template)
+          print(run(*gh, "create", "--repo", repo, "--base", base, "--head", branch,
+                    "--title", title, "--body", body))
