@@ -89,8 +89,8 @@ after subsequent DAG runs. It never writes to ChromaDB or calls Ollama.
    of the Airflow cloud setting.
 
 ```bash
-PYTHONPATH=src uv run --locked --env-file airflow_orchestration/.env python -m tech_trends.ingestion.migrate_chroma
-PYTHONPATH=src uv run --locked --env-file airflow_orchestration/.env python -m tech_trends.ingestion.migrate_chroma --publish
+PYTHONPATH=src uv run --locked --env-file airflow_orchestration/.env python -m tech_trends.migrations.migrate_chroma_to_gcs
+PYTHONPATH=src uv run --locked --env-file airflow_orchestration/.env python -m tech_trends.migrations.migrate_chroma_to_gcs --publish
 ```
 
 The migration reads up to 512 vectors at a time in sorted ID order. It recovers

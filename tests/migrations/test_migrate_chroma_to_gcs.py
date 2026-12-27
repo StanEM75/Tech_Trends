@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 from google.api_core.exceptions import NotFound
 
-from tech_trends.ingestion import migrate_chroma as migration
+from tech_trends.migrations import migrate_chroma_to_gcs as migration
 from tech_trends.storage import gcs, settings
 
 
