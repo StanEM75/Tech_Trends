@@ -2,7 +2,7 @@
 
 Search technology reports, research and newsletter summaries from a local Streamlit app. Ask a question in any language, then compare the answer with the numbered passages retrieved from ChromaDB.
 
-[Optional Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync) adds a private document archive and a searchable metadata table. Embeddings and inference stay local.
+[Optional Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync) adds a private document archive and a searchable metadata table. Inference runs locally. The separate migration command can publish existing vectors to GCS.
 
 ## 🛠️ Start the workflow
 
@@ -38,6 +38,8 @@ flowchart LR
     Data --> Index[Airflow build_vector_database]
     Index -->|Passages| Embed[Ollama nomic-embed-text]
     Embed -->|Vectors| DB[(ChromaDB tech_trends)]
+    DB -.->|Manual read-only export| Export[Parquet migration]
+    Export --> Snapshot[GCS embeddings and manifest]
     UI[Streamlit] -->|Question| Embed
     UI -->|Similarity search| DB
     DB -->|Numbered passages| UI
@@ -71,12 +73,39 @@ uvx ruff check .
 uvx ruff format --check .
 ```
 
-### Preparing GCS embedding storage
+### One-time ChromaDB migration to GCS
 
-The current pipeline still uses ChromaDB. The storage helpers in
-[`storage/gcs.py`](src/tech_trends/storage/gcs.py) reserve the logical prefix
-`embeddings/` for future vector batches and manifests. No bucket directory
-needs to be created. Neither Airflow nor Streamlit invokes these helpers yet.
+Airflow still indexes into ChromaDB and Streamlit still reads it. This manual
+migration creates a verified initial snapshot. It does not keep GCS up to date
+after subsequent DAG runs. It never writes to ChromaDB or calls Ollama.
+
+1. Complete the [Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync).
+   Use the same private bucket and synchronized raw corpus. Keep ChromaDB running
+   and avoid concurrent ingestion. The export includes full chunk text and source paths.
+2. From the repository root, run the dry run below. It checks document hashes
+   against GCS raw metadata and validates chunk IDs, dimensions, and Parquet
+   round trips without uploading anything.
+3. Use the second command to publish. The explicit flag is required independently
+   of the Airflow cloud setting.
+
+```bash
+PYTHONPATH=src uv run --locked --env-file airflow_orchestration/.env python -m tech_trends.ingestion.migrate_chroma
+PYTHONPATH=src uv run --locked --env-file airflow_orchestration/.env python -m tech_trends.ingestion.migrate_chroma --publish
+```
+
+The migration reads up to 512 vectors at a time in sorted ID order. It recovers
+each chunk's position by matching its original ID against possible positions on
+the source page. Zstandard-compressed Parquet parts store the ID, source path,
+document SHA-256, page, chunk index, text and 768 float64 values as returned by
+the HTTP client. The collection uses L2 distance.
+
+Each part under `embeddings/nomic-embed-text/parts/` is named by SHA-256.
+The command reads each part back and compares every field with the source.
+It checks the inventory again before publishing `embeddings/current.json`.
+Part names in the manifest are relative to `embeddings/`. If interrupted,
+rerun with the same locked environment and source. Existing matching parts are
+verified and reused. A different published snapshot blocks this initial importer.
+Investigate mismatches before retrying. Never delete the collection to retry.
 
 - Pass a relative object name and `expected_generation=0` to create a new object.
 - To replace a manifest, pass the generation returned by `read_embedding_object`.
@@ -88,9 +117,8 @@ needs to be created. Neither Airflow nor Streamlit invokes these helpers yet.
 #### Estimated monthly GCS cost for embeddings
 
 This scenario covers Standard storage in Paris (`europe-west9`, flat namespace)
-and downloads to a Mac in Europe. The 10,781 vectors at 768 float32 values each
-occupy 31.6 MiB before text and metadata. Assume 64 MiB total for planning.
-Measure actual Parquet sizes before migrating. These are illustrative USD rates
+and downloads to a Mac in Europe. The initial 10,781 vectors produced 22 compressed parts totaling about 64.15 MiB.
+The table uses 64 MiB for planning. Each full verification downloads the parts. These are illustrative USD rates
 for budgeting. Verify [Google Cloud Storage pricing](https://cloud.google.com/storage/pricing)
 and the billing account currency before transferring data.
 

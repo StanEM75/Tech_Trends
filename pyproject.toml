@@ -26,6 +26,8 @@ dependencies = [
     "google-cloud-storage>=3,<4",
     "google-cloud-bigquery>=3,<4",
     "google-cloud-secret-manager>=2,<3",
+    "pyarrow>=16",
+    "numpy>=1.26",
 ]
 
 [build-system]
