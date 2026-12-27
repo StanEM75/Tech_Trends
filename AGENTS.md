@@ -32,6 +32,30 @@ This rule governs software output. Respond to the developer in their preferred l
 - Use a dedicated branch for each feature and follow Conventional Commits.
 - Never push directly to `main` unless the user explicitly requests it.
 
+### Pull Request Descriptions
+
+Write every pull request description in concise English Markdown. Use exactly the four level-two headings below, in this order. Replace all placeholders and use as many bullets as needed. Keep Summary and Impact as short paragraphs.
+
+Report only verified results in Validation. Mention any failed or skipped checks and why. If no checks ran, say so. Use figures specific to the current PR.
+
+```markdown
+## Summary
+
+<Explain what the PR accomplishes and why.>
+
+## Changes
+
+- <Describe a concrete change in the imperative mood.>
+
+## Validation
+
+- <Name a check and report its outcome.>
+
+## Impact
+
+<Explain how the change affects users, existing workflows or compatibility. Mention any required action.>
+```
+
 ## Testing
 
 - Add tests for each new feature and regression tests for bug fixes.
