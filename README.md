@@ -70,3 +70,40 @@ PYTHONPATH=src uv run --locked python -m unittest discover -s tests
 uvx ruff check .
 uvx ruff format --check .
 ```
+
+### Preparing GCS embedding storage
+
+The current pipeline still uses ChromaDB. The storage helpers in
+[`storage/gcs.py`](src/tech_trends/storage/gcs.py) reserve the logical prefix
+`embeddings/` for future vector batches and manifests. No bucket directory
+needs to be created. Neither Airflow nor Streamlit invokes these helpers yet.
+
+- Pass a relative object name and `expected_generation=0` to create a new object.
+- To replace a manifest, pass the generation returned by `read_embedding_object`.
+  On a precondition failure, read the current state and reconcile changes before retrying.
+- The client requests CRC32C transfer checks. Each read pins the generation and
+  verifies SHA-256 against object metadata. For batches, also supply
+  `expected_sha256` from the validated manifest. Reject missing or mismatched digests.
+
+#### Estimated monthly GCS cost for embeddings
+
+This scenario covers Standard storage in Paris (`europe-west9`, flat namespace)
+and downloads to a Mac in Europe. The 10,781 vectors at 768 float32 values each
+occupy 31.6 MiB before text and metadata. Assume 64 MiB total for planning.
+Measure actual Parquet sizes before migrating. These are illustrative USD rates
+for budgeting. Verify [Google Cloud Storage pricing](https://cloud.google.com/storage/pricing)
+and the billing account currency before transferring data.
+
+| Item | Monthly assumption | Estimated USD |
+| --- | --- | ---: |
+| Storage | 0.0625 GiB at $0.03/GiB-month (budget allowance) | 0.001875 |
+| Class A operations | 100 writes or lists at $0.005 per 1,000 | 0.000500 |
+| Class B operations | 2,000 metadata reads or downloads at $0.0004 per 1,000 | 0.000800 |
+| Internet transfer | 30 full downloads × 0.0625 GiB at $0.12/GiB | 0.225000 |
+| Total | One cold load per day over 30 days | 0.228175 |
+
+Each extra full download adds about $0.0075 in transfer costs. Reuse the
+in-memory cache across questions. This estimate excludes BigQuery, existing
+documents, retained object versions, soft deletes, retries, taxes and other
+projects. It assumes no free allowances. A billing alert cannot enforce the
+overall EUR 15 monthly budget.
