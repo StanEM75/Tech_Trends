@@ -1,20 +1,29 @@
 import hashlib
+import logging
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from chromadb.errors import ChromaError
 from docx import Document as WordDocument
+from httpx import HTTPError
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from ollama import RequestError, ResponseError
 
+from tech_trends.ingestion.progress import Progress
 from tech_trends.storage import settings
 from tech_trends.storage.chroma import connect
 
+logger = logging.getLogger(__name__)
 
-def load_documents(root: Path):
+
+def load_documents(root: Path) -> Iterator[Document]:
     """Use paths relative to the corpus so host and container share stable IDs."""
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.name.startswith(("~$", ".")):
             continue
+        pages: Iterable[Document]
         suffix = path.suffix.lower()
         if suffix == ".pdf":
             pages = PyPDFLoader(str(path)).lazy_load()
@@ -40,11 +49,11 @@ def load_documents(root: Path):
                 yield page
 
 
-def build_tech_trends_vector_db() -> dict:
+def build_tech_trends_vector_db() -> dict[str, int | str]:
     """Write new chunks before removing obsolete ones in this dedicated collection."""
     documents = list(load_documents(settings.DATA_ROOT))
     if not documents:
-        raise ValueError(f"No documents found in {settings.DATA_ROOT}")
+        raise ValueError("No documents found in the configured data directory")
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=800, chunk_overlap=150, separators=["\n\n", "\n", ".", " ", ""]
     )
@@ -65,12 +74,46 @@ def build_tech_trends_vector_db() -> dict:
     db = connect()
     existing = set(db.get(include=[])["ids"])
     new = sorted(chunks.keys() - existing)
+    logger.info(
+        "Index plan: documents=%d chunks=%d reused=%d pending=%d",
+        len(documents),
+        len(chunks),
+        len(chunks) - len(new),
+        len(new),
+    )
+    progress = Progress("Embedding chunks", len(new))
     for start in range(0, len(new), 64):
         ids = new[start : start + 64]
-        db.add_documents([chunks[key] for key in ids], ids=ids)
+        try:
+            db.add_documents([chunks[key] for key in ids], ids=ids)
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            ChromaError,
+            HTTPError,
+            ResponseError,
+            RequestError,
+        ) as error:
+            logger.error(
+                "Embedding batch failed: completed=%d remaining=%d error=%s",
+                start,
+                len(new) - start,
+                type(error).__name__,
+            )
+            raise RuntimeError(
+                "Embedding batch failed. Check Ollama and ChromaDB before resuming."
+            ) from None
+        progress.report(start + len(ids))
     stale = sorted(existing - chunks.keys())
     for start in range(0, len(stale), 500):
         db.delete(ids=stale[start : start + 500])
+    logger.info(
+        "Index complete: added=%d removed=%d total=%d",
+        len(new),
+        len(stale),
+        len(chunks),
+    )
     return {
         "documents_loaded": len(documents),
         "chunks_created": len(new),
@@ -82,4 +125,5 @@ def build_tech_trends_vector_db() -> dict:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     print(build_tech_trends_vector_db())

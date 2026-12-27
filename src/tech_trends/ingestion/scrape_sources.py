@@ -4,7 +4,9 @@ import hashlib
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
@@ -13,9 +15,35 @@ from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from tech_trends.ingestion.progress import Progress
 from tech_trends.storage.settings import DATA_ROOT
 
-SOURCES = [
+
+class SourceBase(TypedDict):
+    name: str
+    output_subdir: str
+
+
+class Source(SourceBase, total=False):
+    """RSS sources provide a feed URL. HTML sources use URL patterns."""
+
+    source_type: str
+    feed_url: str
+    topic_url: str
+    base_url: str
+    url_patterns: list[str]
+
+
+class CollectionStats(TypedDict):
+    source: str
+    links_found: int
+    saved: int
+    existing: int
+    insufficient: int
+    failed: int
+
+
+SOURCES: list[Source] = [
     {
         "name": "csis_ai",
         "topic_url": "https://www.csis.org/topics/artificial-intelligence",
@@ -101,6 +129,15 @@ SOURCES.extend(
 logger = logging.getLogger(__name__)
 
 
+def log_retries(response: requests.Response, **_kwargs: object) -> None:
+    """Log retry counts without recording request URLs or headers."""
+    history = getattr(getattr(response.raw, "retries", None), "history", ())
+    if history:
+        logger.info(
+            "HTTP retries=%d final_status=%d", len(history), response.status_code
+        )
+
+
 def create_session() -> requests.Session:
     retry = Retry(
         total=3,
@@ -111,6 +148,7 @@ def create_session() -> requests.Session:
     )
     adapter = HTTPAdapter(max_retries=retry)
     session = requests.Session()
+    session.hooks["response"].append(log_retries)
     session.mount("https://", adapter)
     session.mount("http://", adapter)
     session.headers.update(
@@ -135,7 +173,7 @@ def canonicalize_url(url: str) -> str:
     )
 
 
-def collect_html_links(source: dict, session: requests.Session) -> list[str]:
+def collect_html_links(source: Source, session: requests.Session) -> list[str]:
     response = session.get(source["topic_url"], timeout=(10, 30))
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
@@ -156,7 +194,7 @@ def build_article_path(url: str, output_dir: Path) -> Path:
     return output_dir / f"{slug[:100]}-{digest}.txt"
 
 
-def collect_rss_links(source: dict, session: requests.Session) -> list[str]:
+def collect_rss_links(source: Source, session: requests.Session) -> list[str]:
     response = session.get(source["feed_url"], timeout=(10, 30))
     response.raise_for_status()
     root = ET.fromstring(response.content)
@@ -172,7 +210,7 @@ def collect_rss_links(source: dict, session: requests.Session) -> list[str]:
     return sorted(links, reverse=True)
 
 
-def collect_links(source: dict, session: requests.Session) -> list[str]:
+def collect_links(source: Source, session: requests.Session) -> list[str]:
     kind = source.get("source_type", "html")
     if kind == "rss":
         return collect_rss_links(source, session)
@@ -181,7 +219,7 @@ def collect_links(source: dict, session: requests.Session) -> list[str]:
     raise ValueError(f"Unknown source type: {kind}")
 
 
-def extract_tldr_articles(html: bytes, issue: str):
+def extract_tldr_articles(html: bytes, issue: str) -> Iterator[tuple[str, str]]:
     """Yield the original link and TLDR summary, without fetching linked sites."""
     soup = BeautifulSoup(html, "html.parser")
     for article in soup.select("article"):
@@ -192,7 +230,11 @@ def extract_tldr_articles(html: bytes, issue: str):
             continue
         title = heading.get_text(" ", strip=True)
         summary = body.get_text(" ", strip=True)
-        if not title or not summary or re.search(r"\bsponsor(?:ed)?\b", title, re.IGNORECASE):
+        if (
+            not title
+            or not summary
+            or re.search(r"\bsponsor(?:ed)?\b", title, re.IGNORECASE)
+        ):
             continue
         parts = urlsplit(anchor["href"].replace("&amp;", "&"))
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -241,12 +283,11 @@ def save_article(url: str, output_dir: Path, session: requests.Session) -> str:
     return save_document(url, text, output_dir)
 
 
-def process_source(source: dict, session: requests.Session) -> dict:
+def process_source(source: Source, session: requests.Session) -> CollectionStats:
     output_dir = DATA_ROOT / source["output_subdir"]
-    result = {
+    result: CollectionStats = {
         "source": source["name"],
         "links_found": 0,
-        "output_dir": str(output_dir),
         "saved": 0,
         "existing": 0,
         "insufficient": 0,
@@ -254,13 +295,18 @@ def process_source(source: dict, session: requests.Session) -> dict:
     }
     try:
         urls = collect_links(source, session)
-    except (requests.RequestException, ET.ParseError, ValueError):
-        logger.exception("Unable to collect links for %s", source["name"])
+    except (requests.RequestException, ET.ParseError, ValueError) as error:
+        logger.error(
+            "Link collection failed: source=%s error=%s",
+            source["name"],
+            type(error).__name__,
+        )
         result["failed"] = 1
         return result
 
     result["links_found"] = len(urls)
-    for url in urls:
+    progress = Progress(f"Processing links for {source['name']}", len(urls))
+    for index, url in enumerate(urls, start=1):
         try:
             if source.get("source_type") == "rss":
                 response = session.get(url, timeout=(10, 45))
@@ -272,15 +318,22 @@ def process_source(source: dict, session: requests.Session) -> dict:
                     result[save_document(link, text, output_dir)] += 1
             else:
                 result[save_article(url, output_dir, session)] += 1
-        except (requests.RequestException, ValueError):
-            logger.exception("Unable to process %s", url)
+        except (requests.RequestException, ValueError) as error:
+            logger.error(
+                "Processing failed: source=%s item=%d error=%s",
+                source["name"],
+                index,
+                type(error).__name__,
+            )
             result["failed"] += 1
 
+        if index % 10 == 0 or index == len(urls):
+            progress.report(index)
     logger.info("Source completed: %s", result)
     return result
 
 
-def get_data_from_sources() -> list[dict]:
+def get_data_from_sources() -> list[CollectionStats]:
     """Collect configured HTML sources and TLDR newsletters."""
     with create_session() as session:
         return [process_source(source, session) for source in SOURCES]

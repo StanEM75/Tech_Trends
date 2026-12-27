@@ -3964,6 +3964,7 @@ dependencies = [
     { name = "beautifulsoup4" },
     { name = "chromadb" },
     { name = "cryptography" },
+    { name = "httpx" },
     { name = "langchain" },
     { name = "langchain-chroma" },
     { name = "langchain-community" },
@@ -3978,6 +3979,7 @@ dependencies = [
     { name = "requests" },
     { name = "streamlit" },
     { name = "trafilatura" },
+    { name = "urllib3" },
 ]
 
 [package.metadata]
@@ -3985,6 +3987,7 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.14.3" },
     { name = "chromadb", specifier = "==1.5.8" },
     { name = "cryptography", specifier = ">=47.0.0" },
+    { name = "httpx" },
     { name = "langchain", specifier = ">=1.2.15" },
     { name = "langchain-chroma", specifier = ">=1.1.0" },
     { name = "langchain-community", specifier = ">=0.4.1" },
@@ -3998,6 +4001,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.33.1" },
     { name = "streamlit", specifier = ">=1.57.0" },
     { name = "trafilatura", specifier = ">=2.0.0" },
+    { name = "urllib3" },
 ]
 
 [[package]]

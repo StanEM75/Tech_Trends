@@ -1,4 +1,3 @@
-```gitignore
 # ==========================================
 # Python
 # ==========================================
@@ -82,12 +81,16 @@ chroma_db/
 *.orig
 
 # ==========================================
-# Aiflow
+# Airflow
 # ==========================================
 .astro/
-```
-
-
 
 # Local document corpus
 /data/
+
+# Local backups and credentials
+/backups/
+*.sqlite3*
+*.pem
+*.key
+*.bak
