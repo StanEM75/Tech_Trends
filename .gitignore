@@ -94,3 +94,4 @@ chroma_db/
 *.pem
 *.key
 *.bak
+application_default_credentials.json

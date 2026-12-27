@@ -6,6 +6,7 @@ from pendulum import datetime
     start_date=datetime(2026, 7, 1, tz="Europe/Paris"),
     schedule="5 7 * * *",
     catchup=False,
+    tags=["tech-trends", "rag", "gcp"],
     max_active_runs=1,
 )
 def rag_pipeline() -> None:
@@ -24,7 +25,27 @@ def rag_pipeline() -> None:
 
         return build_tech_trends_vector_db()
 
-    scrape_sources() >> build_vector_database()
+    @task(multiple_outputs=False)
+    def sync_data_to_gcs() -> dict[str, str | int]:
+        import os
+
+        from airflow.exceptions import AirflowSkipException
+
+        if os.getenv("TECH_TRENDS_GCP_ENABLED", "false").lower() != "true":
+            raise AirflowSkipException("Cloud synchronization is disabled")
+        from tech_trends.storage.gcs import sync_data_to_gcs as sync
+
+        return sync()
+
+    @task
+    def load_metadata_to_bigquery(summary: dict[str, str | int]) -> None:
+        from tech_trends.ingestion.metadata import load_metadata
+
+        load_metadata(str(summary["manifest_uri"]))
+
+    cloud = sync_data_to_gcs()
+    scrape_sources() >> [build_vector_database(), cloud]
+    load_metadata_to_bigquery(cloud)
 
 
 dag_instance = rag_pipeline()

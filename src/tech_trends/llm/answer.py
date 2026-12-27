@@ -6,10 +6,9 @@ from time import monotonic
 
 from ollama import Client
 
-from tech_trends.storage.settings import OLLAMA_URL
+from tech_trends.storage.settings import LLM_MODEL, OLLAMA_URL
 
 logger = logging.getLogger(__name__)
-LLM_MODEL = "llama3.2"
 NO_EVIDENCE = (
     "The retrieved passages do not provide enough evidence to answer this question."
 )

@@ -55,7 +55,9 @@ def build_tech_trends_vector_db() -> dict[str, int | str]:
     if not documents:
         raise ValueError("No documents found in the configured data directory")
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=800, chunk_overlap=150, separators=["\n\n", "\n", ".", " ", ""]
+        chunk_size=settings.CHUNK_SIZE,
+        chunk_overlap=settings.CHUNK_OVERLAP,
+        separators=["\n\n", "\n", ".", " ", ""],
     )
     chunks = {}
     for doc in documents:
@@ -82,8 +84,8 @@ def build_tech_trends_vector_db() -> dict[str, int | str]:
         len(new),
     )
     progress = Progress("Embedding chunks", len(new))
-    for start in range(0, len(new), 64):
-        ids = new[start : start + 64]
+    for start in range(0, len(new), settings.EMBEDDING_BATCH_SIZE):
+        ids = new[start : start + settings.EMBEDDING_BATCH_SIZE]
         try:
             db.add_documents([chunks[key] for key in ids], ids=ids)
         except (
