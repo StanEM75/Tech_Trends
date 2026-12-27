@@ -3,7 +3,13 @@ services:
     volumes:
       - ../src:/opt/tech-trends/src:ro
       - ../data:/opt/tech-trends/data
+      - ${GCP_ADC_FILE:-/dev/null}:/opt/gcp/credentials.json:ro
     environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /opt/gcp/credentials.json
+      TECH_TRENDS_GCP_ENABLED: "${TECH_TRENDS_GCP_ENABLED:-false}"
+      GCP_PROJECT_ID: "${GCP_PROJECT_ID:-}"
+      GCP_REGION: "${GCP_REGION:-europe-west9}"
+      GCS_BUCKET_NAME: "${GCS_BUCKET_NAME:-}"
       PYTHONPATH: /opt/tech-trends/src:/usr/local/airflow
       TECH_TRENDS_OUTPUT_ROOT: /opt/tech-trends/data
       TECH_TRENDS_CHROMA_HOST: chroma

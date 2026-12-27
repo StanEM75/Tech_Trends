@@ -1,0 +1,152 @@
+"""Synchronize documents without deleting remote objects."""
+
+import hashlib
+import json
+import logging
+import mimetypes
+from pathlib import Path
+from time import monotonic
+
+from google.cloud import storage
+
+from tech_trends.ingestion.progress import Progress
+from tech_trends.storage import settings
+
+logger = logging.getLogger(__name__)
+DOCUMENT_TYPES = {".txt", ".pdf", ".docx", ".jpg", ".jpeg", ".png"}
+
+
+def get_gcs_client() -> storage.Client:
+    settings.require_cloud_config()
+    return storage.Client(project=settings.GCP_PROJECT_ID)
+
+
+def get_bucket() -> storage.Bucket:
+    return get_gcs_client().bucket(settings.GCS_BUCKET_NAME)
+
+
+def download_file(source: str, local_path: Path) -> None:
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    get_bucket().blob(source).download_to_filename(str(local_path))
+
+
+def list_files(prefix: str) -> list[str]:
+    return [blob.name for blob in get_bucket().list_blobs(prefix=prefix)]
+
+
+def _write(
+    bucket: storage.Bucket,
+    name: str,
+    data: bytes,
+    digest: str,
+    previous: storage.Blob | None,
+    content_type: str,
+) -> str:
+    if previous and (previous.metadata or {}).get("sha256") == digest:
+        return "skipped"
+    blob = bucket.blob(name)
+    blob.metadata = {"sha256": digest}
+    blob.upload_from_string(
+        data,
+        content_type=content_type,
+        if_generation_match=int(previous.generation) if previous else 0,
+    )
+    return "updated" if previous else "uploaded"
+
+
+def upload_file(local_path: Path, destination: str) -> str:
+    bucket = get_bucket()
+    data = local_path.read_bytes()
+    _write(
+        bucket,
+        destination,
+        data,
+        hashlib.sha256(data).hexdigest(),
+        bucket.get_blob(destination),
+        mimetypes.guess_type(destination)[0] or "application/octet-stream",
+    )
+    return f"gs://{bucket.name}/{destination}"
+
+
+def upload_directory(root: Path) -> dict[str, str | int]:
+    started = monotonic()
+    files = sorted(
+        p
+        for p in root.rglob("*")
+        if p.suffix.lower() in DOCUMENT_TYPES
+        and not any(part.startswith((".", "~")) for part in p.relative_to(root).parts)
+        and p.is_file()
+        and not p.is_symlink()
+        and p.resolve().is_relative_to(root.resolve())
+        and p.stem.lower()
+        not in {"credentials", "passwords", "secrets", "token", "api_key"}
+    )
+    if not files:
+        raise ValueError("No eligible documents found")
+    bucket = get_bucket()
+    prefix = settings.GCS_RAW_PREFIX + "/"
+    existing = {b.name: b for b in bucket.list_blobs(prefix=prefix)}
+    counts = {"uploaded": 0, "updated": 0, "skipped": 0, "bytes_uploaded": 0}
+    rows = []
+    progress = Progress("GCS synchronization", len(files))
+    for index, path in enumerate(files, 1):
+        relative = path.relative_to(root).as_posix()
+        name = prefix + relative
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        status = _write(
+            bucket,
+            name,
+            data,
+            digest,
+            existing.get(name),
+            mimetypes.guess_type(name)[0] or "application/octet-stream",
+        )
+        counts[status] += 1
+        if status != "skipped":
+            counts["bytes_uploaded"] += len(data)
+        headers = {}
+        if path.suffix.lower() == ".txt":
+            for line in data[:4096].decode("utf-8", errors="replace").splitlines()[:5]:
+                key, _, value = line.partition(": ")
+                if key in {"Source", "Title", "TLDR"} and value:
+                    headers.setdefault(key, value)
+        rows.append(
+            json.dumps(
+                {
+                    "relative_path": relative,
+                    "gcs_uri": f"gs://{bucket.name}/{name}",
+                    "content_hash": digest,
+                    "size_bytes": len(data),
+                    "title": headers.get("Title", path.stem),
+                    "source_url": headers.get("Source"),
+                    "newsletter_url": headers.get("TLDR"),
+                },
+                sort_keys=True,
+            )
+        )
+        if index % 100 == 0 or index == len(files):
+            progress.report(index)
+    payload = ("\n".join(rows) + "\n").encode()
+    digest = hashlib.sha256(payload).hexdigest()
+    manifest = f"{settings.GCS_PROCESSED_PREFIX}/manifests/{digest}.jsonl"
+    _write(
+        bucket,
+        manifest,
+        payload,
+        digest,
+        bucket.get_blob(manifest),
+        "application/x-ndjson",
+    )
+    logger.info(
+        "GCS synchronization completed in %.2fs: %s", monotonic() - started, counts
+    )
+    return {
+        **counts,
+        "documents": len(files),
+        "manifest_uri": f"gs://{bucket.name}/{manifest}",
+    }
+
+
+def sync_data_to_gcs() -> dict[str, str | int]:
+    return upload_directory(settings.DATA_ROOT)

@@ -23,6 +23,9 @@ dependencies = [
     "requests>=2.33.1",
     "streamlit>=1.57.0",
     "trafilatura>=2.0.0",
+    "google-cloud-storage>=3,<4",
+    "google-cloud-bigquery>=3,<4",
+    "google-cloud-secret-manager>=2,<3",
 ]
 
 [build-system]

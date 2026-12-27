@@ -2,6 +2,8 @@
 
 Search technology reports, research and newsletter summaries from a local Streamlit app. Ask a question in any language, then compare the answer with the numbered passages retrieved from ChromaDB.
 
+[Optional Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync) adds a private document archive and a searchable metadata table. Embeddings and inference stay local.
+
 ## 🛠️ Start the workflow
 
 Use Python 3.11, uv, Docker Desktop, the Astro CLI and Ollama on macOS. Run these commands from the repository root with Docker Desktop and Ollama running.
@@ -30,6 +32,9 @@ Try asking “Which technologies could reduce power consumption in data centers?
 flowchart LR
     Web[9 HTML sources and 5 TLDR feeds] --> Fetch[Airflow scrape_sources]
     Fetch --> Data[Local corpus]
+    Data --> Sync[Optional incremental GCS upload]
+    Sync --> Manifest[JSONL manifest in GCS]
+    Manifest --> BQ[BigQuery raw_documents]
     Data --> Index[Airflow build_vector_database]
     Index -->|Passages| Embed[Ollama nomic-embed-text]
     Embed -->|Vectors| DB[(ChromaDB tech_trends)]

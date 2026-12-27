@@ -12,3 +12,7 @@ langchain-core
 urllib3
 httpx
 ollama>=0.6.1
+
+google-cloud-storage>=3,<4
+google-cloud-bigquery>=3,<4
+google-cloud-secret-manager>=2,<3
