@@ -2,7 +2,7 @@
 
 Search technology reports, research and newsletter summaries from a local Streamlit app. Ask a question in any language, then compare the answer with the numbered passages retrieved from ChromaDB.
 
-[Optional Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync) adds a private document archive and a searchable metadata table. Inference runs locally. The separate migration command can publish existing vectors to GCS.
+[Optional Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync) adds a private document archive and a searchable metadata table. Inference runs locally. Airflow refreshes the migrated GCS vector index. Streamlit still searches the local ChromaDB snapshot.
 
 ## 🛠️ Start the workflow
 
@@ -16,7 +16,7 @@ mkdir -p data chroma_db
 (cd airflow_orchestration && astro dev start)
 ```
 
-Open the Airflow URL printed by Astro. Enable `rag_pipeline` and check for an active run before triggering one. The first run downloads public articles and builds the index. To start from your own files instead, follow the [local indexing instructions](airflow_orchestration/README.md).
+Open the Airflow URL printed by Astro. Enable `rag_pipeline` and check for an active run before triggering one. With GCP disabled, only scraping runs. Cloud indexing requires an initial `embeddings/current.json` from the [one-time migration](#one-time-chromadb-migration-to-gcs). For a new local collection, follow the [local indexing instructions](airflow_orchestration/README.md#index-existing-documents).
 
 After indexing, launch the app from the repository root.
 
@@ -35,10 +35,10 @@ flowchart LR
     Data --> Sync[Optional incremental GCS upload]
     Sync --> Manifest[JSONL manifest in GCS]
     Manifest --> BQ[BigQuery raw_documents]
-    Data --> Index[Airflow build_vector_database]
+    Manifest --> Index[Airflow build_vector_database]
     Index -->|Passages| Embed[Ollama nomic-embed-text]
-    Embed -->|Vectors| DB[(ChromaDB tech_trends)]
-    DB -.->|Manual read-only export| Export[Parquet migration]
+    Embed -->|New vectors| Snapshot[GCS embeddings and manifest]
+    DB[(Local ChromaDB)] -.->|Manual read-only export| Export[Parquet migration]
     Export --> Snapshot[GCS embeddings and manifest]
     UI[Streamlit] -->|Question| Embed
     UI -->|Similarity search| DB
@@ -47,7 +47,7 @@ flowchart LR
     Chat -->|Answer| UI
 ```
 
-The scheduler runs daily at 07:05 Europe/Paris. Airflow and Streamlit share the Python package and one Chroma server. Scraping and initial downloads need internet access. Once the models and documents are available, retrieval and generation run locally.
+The scheduler runs daily at 07:05 Europe/Paris. Airflow publishes to GCS. Streamlit continues to use the local Chroma server until its reader is migrated. Scraping and initial downloads need internet access. Once the models and documents are available, retrieval and generation run locally.
 
 ## Project layout
 
@@ -75,9 +75,9 @@ uvx ruff format --check .
 
 ### One-time ChromaDB migration to GCS
 
-Airflow still indexes into ChromaDB and Streamlit still reads it. This manual
-migration creates a verified initial snapshot. It does not keep GCS up to date
-after subsequent DAG runs. It never writes to ChromaDB or calls Ollama.
+The manual export initializes the GCS index once. Airflow then updates the active
+manifest after each successful source sync. Do not rerun the initial export
+over an incrementally updated index. Airflow does not modify the local collection.
 
 1. Complete the [Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync).
    Use the same private bucket and synchronized raw corpus. Keep ChromaDB running

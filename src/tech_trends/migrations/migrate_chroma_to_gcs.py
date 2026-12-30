@@ -16,22 +16,15 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from tech_trends.ingestion.progress import Progress
 from tech_trends.storage import gcs, settings
+from tech_trends.storage.vector_format import (
+    BATCH_SIZE,
+    CURRENT,
+    DIMENSION,
+    SCHEMA,
+    encode,
+)
 
 logger = logging.getLogger(__name__)
-DIMENSION = 768
-BATCH_SIZE = 512
-CURRENT = "current.json"
-SCHEMA = pa.schema(
-    [
-        ("embedding_id", pa.string()),
-        ("relative_path", pa.string()),
-        ("document_hash", pa.string()),
-        ("page_number", pa.int32()),
-        ("chunk_index", pa.int32()),
-        ("text", pa.string()),
-        ("embedding", pa.list_(pa.float64(), DIMENSION)),
-    ]
-)
 
 
 def document_hashes(paths: set[str], root: Path) -> dict[str, str]:
@@ -123,12 +116,6 @@ def read_batch(
             "embedding": values,
         }
     return pa.Table.from_pylist([rows[key] for key in ids], schema=SCHEMA)
-
-
-def encode(table: pa.Table) -> bytes:
-    output = pa.BufferOutputStream()
-    pq.write_table(table, output, compression="zstd", use_dictionary=False)
-    return output.getvalue().to_pybytes()
 
 
 def verify(data: bytes, table: pa.Table) -> None:
