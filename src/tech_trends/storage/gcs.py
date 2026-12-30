@@ -69,9 +69,8 @@ def upload_file(local_path: Path, destination: str) -> str:
     return f"gs://{bucket.name}/{destination}"
 
 
-def upload_directory(root: Path) -> dict[str, str | int]:
-    started = monotonic()
-    files = sorted(
+def eligible_files(root: Path) -> list[Path]:
+    return sorted(
         p
         for p in root.rglob("*")
         if p.suffix.lower() in DOCUMENT_TYPES
@@ -82,6 +81,11 @@ def upload_directory(root: Path) -> dict[str, str | int]:
         and p.stem.lower()
         not in {"credentials", "passwords", "secrets", "token", "api_key"}
     )
+
+
+def upload_directory(root: Path) -> dict[str, str | int]:
+    started = monotonic()
+    files = eligible_files(root)
     if not files:
         raise ValueError("No eligible documents found")
     bucket = get_bucket()

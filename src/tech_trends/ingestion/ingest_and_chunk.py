@@ -18,9 +18,11 @@ from tech_trends.storage.chroma import connect
 logger = logging.getLogger(__name__)
 
 
-def load_documents(root: Path) -> Iterator[Document]:
+def load_documents(
+    root: Path, paths: Iterable[Path] | None = None
+) -> Iterator[Document]:
     """Use paths relative to the corpus so host and container share stable IDs."""
-    for path in sorted(root.rglob("*")):
+    for path in sorted(root.rglob("*") if paths is None else paths):
         if not path.is_file() or path.name.startswith(("~$", ".")):
             continue
         pages: Iterable[Document]
@@ -49,17 +51,12 @@ def load_documents(root: Path) -> Iterator[Document]:
                 yield page
 
 
-def build_tech_trends_vector_db() -> dict[str, int | str]:
-    """Write new chunks before removing obsolete ones in this dedicated collection."""
-    documents = list(load_documents(settings.DATA_ROOT))
-    if not documents:
-        raise ValueError("No documents found in the configured data directory")
+def iter_chunks(documents: Iterable[Document]) -> Iterator[tuple[str, int, Document]]:
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=settings.CHUNK_SIZE,
         chunk_overlap=settings.CHUNK_OVERLAP,
         separators=["\n\n", "\n", ".", " ", ""],
     )
-    chunks = {}
     for doc in documents:
         for index, chunk in enumerate(splitter.split_documents([doc])):
             key = (
@@ -69,7 +66,15 @@ def build_tech_trends_vector_db() -> dict[str, int | str]:
                 settings.EMBEDDING_MODEL,
                 chunk.page_content,
             )
-            chunks[hashlib.sha256(repr(key).encode()).hexdigest()] = chunk
+            yield hashlib.sha256(repr(key).encode()).hexdigest(), index, chunk
+
+
+def build_tech_trends_vector_db() -> dict[str, int | str]:
+    """Write new chunks before removing obsolete ones in this dedicated collection."""
+    documents = list(load_documents(settings.DATA_ROOT))
+    if not documents:
+        raise ValueError("No documents found in the configured data directory")
+    chunks = {key: chunk for key, _, chunk in iter_chunks(documents)}
     if not chunks:
         raise ValueError("Empty index, keeping previous collection")
 

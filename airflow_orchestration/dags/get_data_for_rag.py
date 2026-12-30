@@ -20,10 +20,10 @@ def rag_pipeline() -> None:
         return [dict(row) for row in results]
 
     @task(multiple_outputs=False)
-    def build_vector_database() -> dict[str, str | int]:
-        from tech_trends.ingestion.ingest_and_chunk import build_tech_trends_vector_db
+    def build_vector_database(summary: dict[str, str | int]) -> dict[str, str | int]:
+        from tech_trends.ingestion.gcs_index import refresh_index
 
-        return build_tech_trends_vector_db()
+        return refresh_index(str(summary["manifest_uri"]), int(summary["documents"]))
 
     @task(multiple_outputs=False)
     def sync_data_to_gcs() -> dict[str, str | int]:
@@ -32,7 +32,9 @@ def rag_pipeline() -> None:
         from airflow.exceptions import AirflowSkipException
 
         if os.getenv("TECH_TRENDS_GCP_ENABLED", "false").lower() != "true":
-            raise AirflowSkipException("Cloud synchronization is disabled")
+            raise AirflowSkipException(
+                "Cloud synchronization is disabled. The GCS index will not be refreshed."
+            )
         from tech_trends.storage.gcs import sync_data_to_gcs as sync
 
         return sync()
@@ -44,7 +46,8 @@ def rag_pipeline() -> None:
         load_metadata(str(summary["manifest_uri"]))
 
     cloud = sync_data_to_gcs()
-    scrape_sources() >> [build_vector_database(), cloud]
+    scrape_sources() >> cloud
+    build_vector_database(cloud)
     load_metadata_to_bigquery(cloud)
 
 
