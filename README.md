@@ -26,10 +26,14 @@ PYTHONPATH=src uv run --locked python -m streamlit run app/streamlit_app.py
 
 Try asking “Which technologies could reduce power consumption in data centers?” Expand the numbered sources to check the evidence. The model receives an English response instruction even for questions in other languages. It may occasionally answer in another language. The application checks that reference numbers exist. Read the passages to verify that they support each claim.
 
+[Technology and company metrics](src/tech_trends/technology_insights/README.md) can be built separately from local TLDR articles.
+
 ## Architecture
 
 ```mermaid
 flowchart LR
+    Fetch --> Insights[Manual TLDR extraction with Ollama]
+    Insights --> Metrics[Two optional BigQuery snapshots]
     Web[9 HTML sources and 5 TLDR feeds] --> Fetch[Airflow scrape_sources]
     Fetch --> Data[Local corpus]
     Data --> Sync[Optional incremental GCS upload]
