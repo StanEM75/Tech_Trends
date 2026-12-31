@@ -14,32 +14,6 @@ the script processes all articles locally and previews five rows per table.
 Reruns reuse extractions from `~/.cache/tech_trends/technology_insights` when
 the article text, configured model name, prompt and schema match.
 
-## Optional parallel Gemini extraction
-
-Enable the Vertex AI API, set GCP_PROJECT_ID and configure Application Default
-Credentials. Gemini sends article titles and summaries to the global endpoint.
-Ollama remains the default. Neither branch recalculates embeddings.
-
-```bash
-PYTHONPATH=src uv run --env-file airflow_orchestration/.env python -m tech_trends.technology_insights --provider gemini --benchmark
-```
-
-The benchmark uses a seeded sample of 20 distinct URLs, ignores cache reads,
-writes validated results to the model-specific cache and never publishes.
-Replace `--benchmark` with `--limit 5` for a cached preview or `--publish` to
-process the complete local corpus and replace both BigQuery snapshots.
-Use `--workers 1` through `--workers 10` (default 10) to control concurrency.
-
-The estimate uses [global standard pricing](https://cloud.google.com/model-garden/pricing)
-for Gemini 3.5 Flash-Lite at USD 0.30 per million input tokens, 0.03 for
-cached input and 2.50 for output including reasoning. It excludes taxes
-and other services. Actual charges appear in Cloud Billing.
-
-On 2026-12-31, 20 uncached calls took 2.462 seconds for extraction and
-3.729 seconds including setup and aggregation. Vertex returned 8,418 input
-and 1,316 output tokens (estimated USD 0.0058154). At the same token mix,
-1,451 articles would cost about USD 0.42. Throughput may vary with quotas.
-
 ## raw_technologies
 
 ### Granularity
