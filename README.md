@@ -47,7 +47,7 @@ flowchart LR
     Chat -->|Answer| UI
 ```
 
-The scheduler runs daily at 07:05 Europe/Paris. Airflow publishes to GCS. Streamlit continues to use the local Chroma server until its reader is migrated. Scraping and initial downloads need internet access. Once the models and documents are available, retrieval and generation run locally.
+Trigger the DAG manually in Airflow. Airflow publishes to GCS. Streamlit continues to use the local Chroma server until its reader is migrated. Scraping and initial downloads need internet access. Once the models and documents are available, retrieval and generation run locally.
 
 ## Project layout
 

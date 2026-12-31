@@ -1,11 +1,8 @@
 from airflow.sdk import dag, task
-from pendulum import datetime
 
 
 @dag(
-    start_date=datetime(2026, 7, 1, tz="Europe/Paris"),
-    schedule="5 7 * * *",
-    catchup=False,
+    schedule=None,
     tags=["tech-trends", "rag", "gcp"],
     max_active_runs=1,
 )
