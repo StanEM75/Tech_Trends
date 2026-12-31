@@ -16,14 +16,32 @@ the article text, configured model name, prompt and schema match.
 
 ## raw_technologies
 
-One row per technology. Each source URL counts once, regardless of how many
-companies appear. Dates use the earliest TLDR edition for each URL.
-The last 14 days include today in Paris. The previous window covers days
-14–27 ago. Three months means 90 days. Sources are distinct hostnames.
-Adoption counts articles with a model-selected quote found in the text.
-It measures reported use, not verified market adoption.
+### Granularity
 
-Fictional examples as of 2026-12-31, with abbreviated IDs.
+One row per technology (`technology_id`). Each article URL counts once per
+technology, regardless of how many companies the article mentions.
+
+### Content
+
+- **Coverage** — Technology name, category, first and last appearance dates, and article counts across all editions and rolling windows.
+- **Sources** — Number of distinct hostnames across article URLs.
+- **Adoption** — Number of articles containing a verbatim quote the model selected as evidence of use. This reflects reported use and does not establish market adoption.
+
+### Freshness
+
+BigQuery updates only when you run the script with `--publish`. Each URL uses
+the date of its earliest TLDR edition. All windows use the Paris calendar date
+at the start of the run.
+
+| Window | Days included |
+|---|---|
+| Past two weeks | Today and the preceding 13 days |
+| Previous two weeks | 14 to 27 days ago, inclusive |
+| Past three months | Today and the preceding 89 days |
+
+### Example
+
+*Fictional data as of 2026-12-31. IDs are abbreviated.*
 
 | technology_id | technology_name | technology_category | first_appearance_date | last_appearance_date | number_of_appearances | number_of_appearances_over_past_two_weeks | number_of_appearances_over_previous_two_weeks | number_of_appearances_over_past_three_months | number_of_distinct_sources | number_of_adoption_mentions |
 |---|---|---|---|---|---:|---:|---:|---:|---:|---:|
@@ -35,10 +53,26 @@ Fictional examples as of 2026-12-31, with abbreviated IDs.
 
 ## raw_company_technologies
 
-One row per company and technology. Joint counts include only articles where
-the model links the two. Multiple roles are combined. Join on technology_id.
-IDs use SHA-256 of case-folded names with normalized whitespace. Different
-aliases can still produce separate IDs. Examples below are fictional.
+### Granularity
+
+One row per company–technology pair (`company_id`, `technology_id`).
+Join to `raw_technologies` on `technology_id`.
+
+### Content
+
+- **Relationships** — Company name and all roles the model identified for the pair.
+- **Coverage** — First and last appearance dates, total article count and article count over the past 14 days. Each URL counts once per pair when the model explicitly links the company to the technology.
+- **Identifiers** — IDs are SHA-256 hashes of case-folded names with normalized whitespace. Different aliases can still produce separate IDs.
+
+### Freshness
+
+The script refreshes both tables together on `--publish`. The 14-day window
+includes the run date in Paris and the preceding 13 days. Each URL uses the
+date of its earliest TLDR edition.
+
+### Example
+
+*Fictional data as of 2026-12-31. IDs are abbreviated.*
 
 | company_id | company_name | technology_id | relationship_type | first_appearance_date | last_appearance_date | number_of_joint_appearances | number_of_joint_appearances_over_past_two_weeks |
 |---|---|---|---|---|---|---:|---:|
