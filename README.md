@@ -32,7 +32,7 @@ Try asking “Which technologies could reduce power consumption in data centers?
 
 ```mermaid
 flowchart LR
-    Fetch --> Insights[Manual TLDR extraction with Ollama]
+    Fetch --> Insights[Manual TLDR extraction with Ollama or Gemini]
     Insights --> Metrics[Two optional BigQuery snapshots]
     Web[9 HTML sources and 5 TLDR feeds] --> Fetch[Airflow scrape_sources]
     Fetch --> Data[Local corpus]
