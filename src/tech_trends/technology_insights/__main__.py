@@ -5,11 +5,14 @@ import hashlib
 import json
 import logging
 import os
+import random
 import re
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import perf_counter
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -19,6 +22,7 @@ from ollama import Client
 from tech_trends.ingestion.progress import Progress
 from tech_trends.storage import settings
 
+from .gemini import MODEL, Gemini, estimate_usd
 from .publish import publish
 
 Row = dict[str, Any]
@@ -87,23 +91,41 @@ def clean(value: str) -> str:
     return name
 
 
-def extract(client: Client, body: str, cache: Path) -> list[Row]:
+def extract(
+    client: Client | Gemini, body: str, cache: Path, *, refresh: bool = False
+) -> list[Row]:
     key = hashlib.sha256(
-        json.dumps([settings.LLM_MODEL, PROMPT, SCHEMA, body]).encode()
+        json.dumps(
+            [
+                MODEL if isinstance(client, Gemini) else settings.LLM_MODEL,
+                PROMPT,
+                SCHEMA,
+                body,
+            ]
+        ).encode()
     ).hexdigest()
     path = cache / f"{key}.json"
-    if path.exists():
+    if not refresh and path.exists():
         return json.loads(path.read_text())
-    reply = client.chat(
-        model=settings.LLM_MODEL,
-        format=SCHEMA,
-        options={"temperature": 0},
-        messages=[
-            {"role": "system", "content": PROMPT},
-            {"role": "user", "content": body},
-        ],
-    )
-    items = json.loads(reply.message.content or "")["technologies"]
+    if isinstance(client, Gemini):
+        content = client.generate(PROMPT, body, SCHEMA)
+    else:
+        reply = client.chat(
+            model=settings.LLM_MODEL,
+            format=SCHEMA,
+            options={"temperature": 0},
+            messages=[
+                {"role": "system", "content": PROMPT},
+                {"role": "user", "content": body},
+            ],
+        )
+        logging.getLogger(__name__).info(
+            "Ollama input tokens=%s output tokens=%s",
+            reply.prompt_eval_count,
+            reply.eval_count,
+        )
+        content = reply.message.content or ""
+    items = json.loads(content)["technologies"]
     if not isinstance(items, list):
         raise TypeError("Invalid technology list")
     for item in items:
@@ -120,11 +142,6 @@ def extract(client: Client, body: str, cache: Path) -> list[Row]:
     with NamedTemporaryFile("w", dir=cache, delete=False) as tmp:
         json.dump(items, tmp)
     Path(tmp.name).replace(path)
-    logging.getLogger(__name__).info(
-        "Ollama input tokens=%s output tokens=%s",
-        reply.prompt_eval_count,
-        reply.eval_count,
-    )
     return items
 
 
@@ -210,13 +227,36 @@ def main() -> None:
         "--publish", action="store_true", help="Replace both BigQuery snapshots"
     )
     parser.add_argument("--limit", type=int, help="Preview a sample locally")
+    parser.add_argument("--provider", choices=("ollama", "gemini"), default="ollama")
+    parser.add_argument("--workers", type=int, choices=range(1, 11))
+    parser.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Measure 20 live Gemini calls on a fixed random sample without publishing",
+    )
     args = parser.parse_args()
+    if args.benchmark and (
+        args.publish or args.limit is not None or args.provider != "gemini"
+    ):
+        parser.error(
+            "Use --benchmark with --provider gemini without --publish or --limit"
+        )
+    if args.workers and args.provider != "gemini":
+        parser.error("--workers requires --provider gemini")
+    workers = args.workers or (10 if args.provider == "gemini" else 1)
+    started = perf_counter()
     if args.limit is not None and (args.limit < 1 or args.publish):
         parser.error("Use a positive sample size without --publish")
     logging.basicConfig(level=logging.INFO)
     today = datetime.now(ZoneInfo("Europe/Paris")).date()
     corpus = list(articles(settings.DATA_ROOT, today).items())[: args.limit]
-    client = Client(host=settings.OLLAMA_URL, timeout=180)
+    if args.benchmark:
+        corpus = random.Random(42).sample(corpus, 20)
+    client = (
+        Gemini(settings.GCP_PROJECT_ID)
+        if args.provider == "gemini"
+        else Client(host=settings.OLLAMA_URL, timeout=180)
+    )
     cache = (
         Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
         / "tech_trends"
@@ -224,12 +264,41 @@ def main() -> None:
     )
     cache.mkdir(parents=True, exist_ok=True)
     progress = Progress("Analyzing TLDR articles", len(corpus))
+
+    def process(entry: tuple[str, tuple[date, str]]) -> tuple[str, date, list[Row]]:
+        url, (day, body) = entry
+        return url, day, extract(client, body, cache, refresh=args.benchmark)
+
     documents = []
-    for i, (url, (day, body)) in enumerate(corpus, 1):
-        documents.append((url, day, extract(client, body, cache)))
-        if i % 10 == 0 or i == len(corpus):
-            progress.report(i)
+    inference_start = perf_counter()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(corpus), workers * 2):
+            for result in pool.map(process, corpus[start : start + workers * 2]):
+                documents.append(result)
+                if len(documents) % 10 == 0 or len(documents) == len(corpus):
+                    progress.report(len(documents))
+    elapsed = perf_counter() - inference_start
     tech, pairs = aggregate(documents, today)
+    if isinstance(client, Gemini):
+        print(
+            json.dumps(
+                {
+                    "model": MODEL,
+                    "workers": workers,
+                    "articles": len(documents),
+                    "calls": client.calls,
+                    "retries": client.retries,
+                    "cache_hits": len(documents) - client.calls,
+                    "extraction_seconds": round(elapsed, 3),
+                    "total_seconds": round(perf_counter() - started, 3),
+                    "tokens": dict(client.tokens),
+                    "estimated_usd": round(estimate_usd(client.tokens), 8),
+                    "articles_with_technologies": sum(
+                        bool(items) for _, _, items in documents
+                    ),
+                }
+            )
+        )
     print(
         f"As of {today}: {len(tech)} technologies, {len(pairs)} company relationships"
     )
