@@ -1,30 +1,15 @@
 # Operating the Tech Trends pipeline
 
-Follow the [project setup](../README.md) to start Astro and download the Ollama models. The [DAG](dags/get_data_for_rag.py) runs daily at 07:05 Europe/Paris, with catchup disabled and one active run at a time. Keep Docker, the Mac and Ollama available throughout the run. The optional macOS LaunchAgent starts Ollama at 07:00 and stops its own process when the scheduled run finishes.
+## Run the pipeline manually
 
-## Schedule Ollama on macOS
+Follow the [project setup](../README.md) to start Astro and download the Ollama models.
+Start Ollama if needed, open Airflow, unpause `rag_pipeline` and click **Trigger**.
+The [DAG](dags/get_data_for_rag.py) has no schedule and allows one active run at a time.
+Keep Docker, the Mac and Ollama available until the run finishes.
 
-With Astro running and no scheduled run in progress, run the following command
-from the repository root in Terminal once. It replaces the existing
-`com.techtrends.ollama` agent and saves the previous configuration on first install.
-
-```bash
-bash scripts/install_ollama_schedule.sh
-```
-
-The installer detects the project's Postgres container and copies the supervisor
-to the user's Application Support directory so launchd can read it outside
-Documents. Run it again after changing the supervisor or recreating the project
-under a different name. The Mac must be logged in and use Paris local time.
-Keep Docker and Astro available. The supervisor checks the scheduled run in
-Airflow's local metadata database every ten seconds and stops Ollama after
-success or failure. There is no one-hour limit on an active run. It exits after
-an hour without observing a running DAG, including if Postgres is unreachable.
-Logs are in `~/Library/Logs/ollama-scheduled.log`.
-
-A server already listening on port 11434 remains under its original owner's
-control. Start Ollama separately for manual runs or local Streamlit sessions
-outside the schedule.
+On macOS, if Ollama is stopped, you can run `caffeinate -i ollama serve` in a
+terminal to prevent idle sleep while it runs. Press Ctrl+C when you finish
+using both the pipeline and Streamlit. The DAG does not stop Ollama.
 
 ## What runs
 
@@ -66,7 +51,7 @@ The loader reads PDF, UTF-8 TXT and DOCX files. It splits text into chunks of up
 Rebuild Astro after installing the new PyArrow and NumPy requirements. Initialize
 the GCS index with the [one-time migration](../README.md#one-time-chromadb-migration-to-gcs)
 before enabling cloud indexing. The task checks the synchronized JSONL manifest
-against local files and verifies every active Parquet part. Each daily verification
+against local files and verifies every active Parquet part. Each verification
 downloads the index, about 64 MiB at migration time. See the [transfer estimate](../README.md#estimated-monthly-gcs-cost-for-embeddings).
 
 Only changed or new files are split. Ollama processes missing IDs in batches of up
@@ -92,4 +77,4 @@ Objects retain relative paths under `raw/`. A failed upload stops publication of
 
 ### Cost estimate
 
-For a 0.06 GiB corpus, 1,700 initial writes and 30 daily runs per month, budget roughly USD 0.02 in the first month under these illustrative assumptions. At USD 0.03/GiB-month, storage costs about USD 0.002/month. At USD 0.006 per 1,000 writes, initial uploads cost about USD 0.01. At USD 7/TiB, 30 merges scanning 20 MiB each cost about USD 0.004 before free allowances. Each merge has a 100,000,000-byte billing limit. This does not cap monthly spend. Allow for growth, retained manifests, object versions, reads, retries, downloads and taxes. Check the current Paris rates for [Storage](https://cloud.google.com/storage/pricing) and [BigQuery](https://cloud.google.com/bigquery/pricing).
+For a 0.06 GiB corpus, 1,700 initial writes and 30 manual runs per month, budget roughly USD 0.02 in the first month under these illustrative assumptions. At USD 0.03/GiB-month, storage costs about USD 0.002/month. At USD 0.006 per 1,000 writes, initial uploads cost about USD 0.01. At USD 7/TiB, 30 merges scanning 20 MiB each cost about USD 0.004 before free allowances. Each merge has a 100,000,000-byte billing limit. This does not cap monthly spend. Allow for growth, retained manifests, object versions, reads, retries, downloads and taxes. Check the current Paris rates for [Storage](https://cloud.google.com/storage/pricing) and [BigQuery](https://cloud.google.com/bigquery/pricing).
