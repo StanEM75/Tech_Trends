@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any
 
@@ -23,27 +22,10 @@ Row = dict[str, Any]
 
 
 def inventory(uri: str, expected_count: int) -> dict[str, str]:
-    prefix = f"{settings.GCS_PROCESSED_PREFIX}/manifests/"
-    match = re.fullmatch(
-        re.escape(f"gs://{settings.GCS_BUCKET_NAME}/{prefix}")
-        + r"([a-f0-9]{64})\.jsonl",
-        uri,
-    )
-    if not match:
-        raise ValueError("Invalid source manifest URI")
-    digest = match.group(1)
-    data = (
-        gcs.get_bucket()
-        .blob(f"{prefix}{digest}.jsonl")
-        .download_as_bytes(checksum="crc32c")
-    )
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError("Source manifest checksum mismatch")
-    rows = [json.loads(line) for line in data.splitlines()]
-    sources = {r["relative_path"]: r["content_hash"] for r in rows}
-    if not sources or len(sources) != len(rows) or len(rows) != expected_count:
+    rows = gcs.read_manifest(uri)
+    if len(rows) != expected_count:
         raise ValueError("Incomplete or duplicate source inventory")
-    return sources
+    return {r["relative_path"]: r["content_hash"] for r in rows}
 
 
 def check_files(sources: dict[str, str]) -> None:

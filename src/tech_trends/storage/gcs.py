@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import mimetypes
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
@@ -151,6 +152,30 @@ def upload_directory(root: Path) -> dict[str, str | int]:
         "documents": len(files),
         "manifest_uri": f"gs://{bucket.name}/{manifest}",
     }
+
+
+def read_manifest(uri: str) -> list[dict]:
+    prefix = f"{settings.GCS_PROCESSED_PREFIX}/manifests/"
+    match = re.fullmatch(
+        re.escape(f"gs://{settings.GCS_BUCKET_NAME}/{prefix}")
+        + r"([a-f0-9]{64})\.jsonl",
+        uri,
+    )
+    if not match:
+        raise ValueError("Invalid source manifest URI")
+    digest = match.group(1)
+    data = (
+        get_bucket()
+        .blob(f"{prefix}{digest}.jsonl")
+        .download_as_bytes(checksum="crc32c")
+    )
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Source manifest checksum mismatch")
+    rows = [json.loads(line) for line in data.splitlines()]
+    paths = {r["relative_path"] for r in rows}
+    if not paths or len(paths) != len(rows):
+        raise ValueError("Incomplete or duplicate source inventory")
+    return rows
 
 
 def sync_data_to_gcs() -> dict[str, str | int]:

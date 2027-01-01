@@ -32,51 +32,43 @@ def table_exists(table_id: str) -> bool:
     return True
 
 
-def load_from_gcs(
-    source_uri: str,
-    table_id: str,
-    schema: list[bigquery.SchemaField],
-    *,
-    client: bigquery.Client | None = None,
+def merge_documents(
+    rows: list[dict], schema: list[bigquery.SchemaField], *, client: bigquery.Client
 ) -> None:
-    config = bigquery.LoadJobConfig(
-        source_format=bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,
-        schema=schema,
-        write_disposition=bigquery.WriteDisposition.WRITE_EMPTY,
-    )
-    (client or get_bigquery_client()).load_table_from_uri(
-        source_uri, table_id, job_config=config
-    ).result()
-
-
-def merge_records(
-    source_uri: str, table_name: str, schema: list[bigquery.SchemaField], key: str
-) -> None:
-    client = get_bigquery_client()
-    names = [field.name for field in schema]
-    if (
-        key not in names
-        or not all(
-            re.fullmatch(r"[a-zA-Z0-9_]+", s)
-            for s in [table_name, *names, settings.BQ_RAW_DATASET]
-        )
-        or not re.fullmatch(r"[a-z0-9-]+", client.project)
-    ):
+    """Add nullable fields in place and merge only successfully extracted rows."""
+    if not rows:
+        return
+    target = f"{client.project}.{settings.BQ_RAW_DATASET}.raw_documents"
+    if not re.fullmatch(r"[a-z0-9-]+\.[a-zA-Z0-9_]+\.raw_documents", target):
         raise ValueError("Invalid BigQuery identifier")
-    target = f"{client.project}.{settings.BQ_RAW_DATASET}.{table_name}"
     stage = f"{target}_stage_{uuid4().hex}"
-    temporary = bigquery.Table(stage, schema=schema)
+    columns = [f for f in schema if f.name != "ingested_at"]
+    temporary = bigquery.Table(stage, schema=columns)
     temporary.expires = datetime.now(timezone.utc) + timedelta(hours=6)
     client.create_table(temporary)
-    load_from_gcs(source_uri, stage, schema, client=client)
+    config = bigquery.LoadJobConfig(
+        schema=columns, write_disposition=bigquery.WriteDisposition.WRITE_EMPTY
+    )
+    client.load_table_from_json(rows, stage, job_config=config).result()
+
     client.create_table(bigquery.Table(target, schema=schema), exists_ok=True)
-    values = ", ".join(f"S.{name}" for name in names)
-    changes = [name for name in names if name != key]
+    table = client.get_table(target)
+    existing = {field.name for field in table.schema}
+    missing = [f for f in schema if f.name not in existing]
+    if missing:
+        table.schema = [*table.schema, *missing]
+        client.update_table(table, ["schema"])
+
+    names = [f.name for f in columns]
+    changes = [name for name in names if name != "relative_path"]
     updates = ", ".join(f"{name} = S.{name}" for name in changes)
     condition = " OR ".join(f"T.{name} IS DISTINCT FROM S.{name}" for name in changes)
+    values = ", ".join(f"S.{name}" for name in names)
     execute_query(
-        f"""MERGE `{target}` T USING `{stage}` S ON T.{key} = S.{key}
-        WHEN MATCHED AND ({condition}) THEN UPDATE SET {updates}
-        WHEN NOT MATCHED THEN INSERT ({", ".join(names)}) VALUES ({values})""",
+        f"""MERGE `{target}` T USING `{stage}` S ON T.relative_path = S.relative_path
+        WHEN MATCHED AND (T.ingested_at IS NULL OR {condition})
+        THEN UPDATE SET {updates}, ingested_at = CURRENT_TIMESTAMP()
+        WHEN NOT MATCHED THEN INSERT ({", ".join(names)}, ingested_at)
+        VALUES ({values}, CURRENT_TIMESTAMP())""",
         client=client,
     )

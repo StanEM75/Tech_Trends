@@ -2,7 +2,7 @@
 
 Search technology reports, research and newsletter summaries from a local Streamlit app. Ask a question in any language, then compare the answer with the numbered passages retrieved from ChromaDB.
 
-[Optional Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync) adds a private document archive and a searchable metadata table. Inference runs locally. Airflow refreshes the migrated GCS vector index. Streamlit still searches the local ChromaDB snapshot.
+[Optional Google Cloud setup](airflow_orchestration/README.md#optional-google-cloud-sync) adds a private document archive and a searchable document table. Inference runs locally. Airflow refreshes the migrated GCS vector index. Streamlit still searches the local ChromaDB snapshot.
 
 ## 🛠️ Start the workflow
 
@@ -38,7 +38,9 @@ flowchart LR
     Fetch --> Data[Local corpus]
     Data --> Sync[Optional incremental GCS upload]
     Sync --> Manifest[JSONL manifest in GCS]
-    Manifest --> BQ[BigQuery raw_documents]
+    Manifest --> Extract[Verify files and extract text]
+    Data --> Extract
+    Extract --> BQ[BigQuery raw_documents]
     Manifest --> Index[Airflow build_vector_database]
     Index -->|Passages| Embed[Ollama nomic-embed-text]
     Embed -->|New vectors| Snapshot[GCS embeddings and manifest]
