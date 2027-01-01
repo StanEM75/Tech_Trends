@@ -31,6 +31,18 @@ clean-targets:         # directories to be removed by `dbt clean`
 # files using the `{{ config(...) }}` macro.
 models:
   tech_trends:
-    # Config indicated by + and applies to all files under models/example/
-    example:
+    staging:
+      +schema: tech_trends_staging
       +materialized: view
+
+    intermediate:
+      +schema: tech_trends_intermediate
+      +materialized: view
+
+    marts:
+      +schema: tech_trends_marts
+      +materialized: table
+
+seeds:
+  tech_trends:
+    +schema: tech_trends_raw

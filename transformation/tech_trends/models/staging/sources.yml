@@ -1,0 +1,27 @@
+version: 2
+
+sources:
+  - name: tech_trends_raw
+    database: techtrends-519010
+    schema: tech_trends_raw
+    description: "Source documents and technology snapshots in BigQuery."
+    tables:
+      - name: raw_documents
+        description: "One row per file. Count distinct document_id values across feeds."
+        columns:
+          - name: relative_path
+          - name: gcs_uri
+          - name: content_hash
+          - name: size_bytes
+          - name: title
+          - name: source_url
+          - name: newsletter_url
+          - name: document_id
+            description: "Stable hash of the source URL or, if unavailable, the file path."
+          - name: document_text
+            description: "TLDR summary or extracted document text. Images have no text."
+          - name: publication_date
+            description: "TLDR issue date when available."
+          - name: source_domain
+          - name: ingested_at
+            description: "Time of the latest insert or change."
