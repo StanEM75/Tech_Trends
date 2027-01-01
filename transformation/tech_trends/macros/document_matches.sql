@@ -24,6 +24,7 @@ terms as (
 documents as (
     select
         document_id,
+        publication_date,
         concat(coalesce(document_title, ''), '\n', coalesce(document_text, '')) as content
     from {{ ref('int_raw_documents') }}
 ),
@@ -58,8 +59,12 @@ matches as (
     end
 )
 
-select d.document_id, m.entity_id
-from (select distinct document_id from documents) d
+select d.document_id, d.publication_date, m.entity_id
+from (
+    select document_id, min(publication_date) as publication_date
+    from documents
+    group by document_id
+) d
 left join matches m using (document_id)
 {% endmacro %}
 
