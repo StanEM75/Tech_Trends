@@ -24,6 +24,8 @@ class AppTests(unittest.TestCase):
         ]
         self.app = AppTest.from_file(str(APP), default_timeout=10)
 
+        self.app.session_state["section"] = "AI Assistant"
+
     def enter_patch(self, target: str) -> Mock:
         patcher = patch(target)
         self.addCleanup(patcher.stop)

@@ -18,10 +18,12 @@ mkdir -p data chroma_db
 
 Open the Airflow URL printed by Astro. Enable `rag_pipeline` and check for an active run before triggering one. With GCP disabled, only scraping runs. Cloud indexing requires an initial `embeddings/current.json` from the [one-time migration](#one-time-chromadb-migration-to-gcs). For a new local collection, follow the [local indexing instructions](airflow_orchestration/README.md#index-existing-documents).
 
-After indexing, launch the app from the repository root.
+The Technology Radar reads the latest dbt snapshot with Google ADC and caches it for 15 minutes. Build it with `uv run dbt build --select +mart_technology_trends` from `transformation/tech_trends`. Only the AI Assistant needs local ChromaDB and Ollama.
+
+Launch from the repository root.
 
 ```bash
-PYTHONPATH=src uv run --locked python -m streamlit run app/streamlit_app.py
+PYTHONPATH=src uv run --locked --env-file airflow_orchestration/.env python -m streamlit run app/streamlit_app.py
 ```
 
 Try asking “Which technologies could reduce power consumption in data centers?” Expand the numbered sources to check the evidence. The model receives an English response instruction even for questions in other languages. It may occasionally answer in another language. The application checks that reference numbers exist. Read the passages to verify that they support each claim.
@@ -46,7 +48,8 @@ flowchart LR
     Embed -->|New vectors| Snapshot[GCS embeddings and manifest]
     DB[(Local ChromaDB)] -.->|Manual read-only export| Export[Parquet migration]
     Export --> Snapshot[GCS embeddings and manifest]
-    UI[Streamlit] -->|Question| Embed
+    BQ --> Flags[dbt document flags] --> Radar[Daily technology trends] --> UI[Streamlit]
+    UI -->|Question| Embed
     UI -->|Similarity search| DB
     DB -->|Numbered passages| UI
     UI -->|Question and evidence| Chat[Ollama llama3.2]
@@ -64,7 +67,7 @@ Trigger the DAG manually in Airflow. Airflow publishes to GCS. Streamlit continu
 | [Storage](src/tech_trends/storage/) | Shared Chroma client, collection and model settings |
 | [Retrieval](src/tech_trends/retrieval/) | Passage selection and source numbering |
 | [Generation](src/tech_trends/llm/) | English answer instructions and reference checks |
-| [Streamlit](app/streamlit_app.py) | Question form, answers and original passages |
+| [Streamlit](app/streamlit_app.py) | Technology Radar and AI Assistant |
 | [Tests](tests/) | Isolated tests with temporary indexes and mocked services |
 
 Keep the full corpus in `data/` and the persistent index in `chroma_db/`. Both directories are excluded from Git. A new clone needs its own corpus or a consistent backup. Never run ingestion against an incomplete copy of the corpus. A successful refresh removes obsolete chunks.
