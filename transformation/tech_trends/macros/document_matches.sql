@@ -68,13 +68,13 @@ from (
 left join matches m using (document_id)
 {% endmacro %}
 
-{% macro document_flags(seed, mapping, entity) %}
+{% macro entity_flag_columns(seed, entity) %}
     {% set lookup %}
         select {{ entity }}_id, {{ entity }}_name
         from {{ ref(seed) }}
         order by 1
     {% endset %}
-    {% set columns = [] %}
+    {% set columns = {} %}
     {% set used = [] %}
     {% if execute %}
         {% for id, name in run_query(lookup).rows %}
@@ -83,13 +83,18 @@ left join matches m using (document_id)
                 {{ exceptions.raise_compiler_error('Invalid ID or duplicate flag name in ' ~ seed ~ ': ' ~ name) }}
             {% endif %}
             {% do used.append(slug) %}
-            {% do columns.append("'" ~ id ~ "' as flag_" ~ slug) %}
+            {% do columns.update({id: "flag_" ~ slug}) %}
         {% endfor %}
         {% if not columns %}
             {{ exceptions.raise_compiler_error('Empty seed: ' ~ seed) }}
         {% endif %}
     {% endif %}
 
+    {{ return(columns) }}
+{% endmacro %}
+
+{% macro document_flags(seed, mapping, entity) %}
+    {% set columns = entity_flag_columns(seed, entity) %}
     with document_entities as (
         {{ document_matches(seed, mapping, entity) }}
     )
@@ -97,5 +102,9 @@ left join matches m using (document_id)
     -- Each matched pair is unique, so COUNT yields 0 or 1 even across feeds.
     select *
     from document_entities
-    pivot (count(*) for entity_id in ({{ columns | join(', ') }}))
+    pivot (count(*) for entity_id in (
+        {% for id, flag in columns.items() %}
+            '{{ id }}' as {{ flag }}{{ ',' if not loop.last }}
+        {% endfor %}
+    ))
 {% endmacro %}
